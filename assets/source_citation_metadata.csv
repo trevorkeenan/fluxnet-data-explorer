@@ -2346,11 +2346,11 @@ US-Tw2,FLUXNET2015,CCBY4.0,10.18140/FLX/1440109,https://doi.org/10.18140/FLX/144
 US-Tw3,BASE-BADM,CCBY4.0,10.17190/AMF/1246149,https://doi.org/10.17190/AMF/1246149,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
 US-Tw3,BASE-BADM,LEGACY,10.17190/AMF/1246149,https://doi.org/10.17190/AMF/1246149,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
 US-Tw3,FLUXNET,CCBY4.0,10.17190/AMF/1881594,https://doi.org/10.17190/AMF/1881594,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
-US-Tw3,FLUXNET2015,CCBY4.0,,,,FLUXNET2015 data-citation page,https://fluxnet.org/sites/siteinfo/US-Tw3
+US-Tw3,FLUXNET2015,CCBY4.0,10.18140/FLX/1440110,https://doi.org/10.18140/FLX/1440110,,FLUXNET2015 data-citation page,https://fluxnet.org/sites/siteinfo/US-Tw3
 US-Tw4,BASE-BADM,CCBY4.0,10.17190/AMF/1246151,https://doi.org/10.17190/AMF/1246151,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
 US-Tw4,BASE-BADM,LEGACY,10.17190/AMF/1246151,https://doi.org/10.17190/AMF/1246151,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
 US-Tw4,FLUXNET,CCBY4.0,10.17190/AMF/2204881,https://doi.org/10.17190/AMF/2204881,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
-US-Tw4,FLUXNET2015,CCBY4.0,,,,FLUXNET2015 data-citation page,https://fluxnet.org/sites/siteinfo/US-Tw4
+US-Tw4,FLUXNET2015,CCBY4.0,10.18140/FLX/1440111,https://doi.org/10.18140/FLX/1440111,,FLUXNET2015 data-citation page,https://fluxnet.org/sites/siteinfo/US-Tw4
 US-Tw5,BASE-BADM,CCBY4.0,10.17190/AMF/1543380,https://doi.org/10.17190/AMF/1543380,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
 US-Tw5,BASE-BADM,LEGACY,10.17190/AMF/1543380,https://doi.org/10.17190/AMF/1543380,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
 US-Tw5,FLUXNET,CCBY4.0,10.17190/AMF/1881595,https://doi.org/10.17190/AMF/1881595,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
