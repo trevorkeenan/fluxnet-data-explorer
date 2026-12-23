@@ -2583,7 +2583,7 @@ US-Wi3,FLUXNET2015,CCBY4.0,10.18140/FLX/1440057,https://doi.org/10.18140/FLX/144
 US-Wi4,BASE-BADM,CCBY4.0,10.17190/AMF/1246019,https://doi.org/10.17190/AMF/1246019,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
 US-Wi4,BASE-BADM,LEGACY,10.17190/AMF/1246019,https://doi.org/10.17190/AMF/1246019,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
 US-Wi4,FLUXNET,CCBY4.0,10.17190/AMF/2229396,https://doi.org/10.17190/AMF/2229396,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
-US-Wi4,FLUXNET2015,CCBY4.0,,,,FLUXNET2015 data-citation page,https://fluxnet.org/sites/siteinfo/US-Wi4
+US-Wi4,FLUXNET2015,CCBY4.0,10.18140/FLX/1440058,https://doi.org/10.18140/FLX/1440058,,FLUXNET2015 data-citation page,https://fluxnet.org/sites/siteinfo/US-Wi4
 US-Wi5,BASE-BADM,CCBY4.0,10.17190/AMF/1246020,https://doi.org/10.17190/AMF/1246020,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
 US-Wi5,BASE-BADM,LEGACY,10.17190/AMF/1246020,https://doi.org/10.17190/AMF/1246020,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
 US-Wi5,FLUXNET,CCBY4.0,10.17190/AMF/2229397,https://doi.org/10.17190/AMF/2229397,,AmeriFlux V2 site_info_display API,https://amfcdn.lbl.gov/api/v2/site_info_display/AmeriFlux
