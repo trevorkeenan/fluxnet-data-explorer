@@ -829,6 +829,7 @@ US-SZ1,CRO,ameriflux_site_search
 US-SZ2,CRO,ameriflux_site_search
 US-SZ3,CRO,ameriflux_site_search
 US-TAS,WET,ameriflux_site_search
+US-TCM,WET,ameriflux_site_search
 US-TCS,WET,ameriflux_site_search
 US-TEF,ENF,ameriflux_site_search
 US-TFF,MF,ameriflux_site_search
