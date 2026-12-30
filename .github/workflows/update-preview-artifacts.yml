@@ -4,7 +4,7 @@ name: Update FLUXNET Preview Artifacts
   workflow_dispatch:
     inputs:
       upload_to_r2:
-        description: "Upload refreshed preview artifacts to R2"
+        description: "Publish to R2 after validation (manual runs default to dry run)"
         required: true
         default: "false"
         type: choice
@@ -37,7 +37,6 @@ jobs:
       PREVIEW_CACHE_DIR: /tmp/preview-builder-cache
       RCLONE_CONFIG_PATH: /tmp/rclone.conf
       R2_DESTINATION: cloudflare-r2:fluxnet-preview/v1
-      UPLOAD_TO_R2: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_to_r2 == 'true' && 'true' || 'false' }}
       MAX_REBUILD_SITES: ${{ github.event_name == 'workflow_dispatch' && inputs.max_rebuild_sites || '25' }}
     steps:
       - name: Check out repository
@@ -89,7 +88,8 @@ jobs:
           rclone copy \
             "${R2_DESTINATION}" \
             "${EXISTING_PREVIEW_DIR}" \
-            --progress \
+            --include "*.json" \
+            --stats 1m \
             --transfers 16 \
             --checkers 32
 
@@ -102,48 +102,23 @@ jobs:
             --snapshot assets/shuttle_snapshot.json \
             --existing-preview-dir "${EXISTING_PREVIEW_DIR}" \
             --output-plan "${PREVIEW_PLAN}"
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          plan = json.loads(Path("/tmp/preview-refresh-plan.json").read_text(encoding="utf-8"))
-          print("Preview refresh plan counts:")
-          for name, count in sorted(plan.get("counts", {}).items()):
-              print(f"  {name}: {count}")
-          rebuild = sum(
-              1
-              for site in plan.get("sites", [])
-              if site.get("classification") in {"new", "changed", "needs_rebuild_due_to_missing_artifacts"}
-          )
-          print(f"  rebuild_required: {rebuild}")
-          PY
 
       - name: Enforce rebuild guardrail
+        id: guard
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          REBUILD_COUNT="$(python3 - <<'PY'
-          import json
-          from pathlib import Path
-          plan = json.loads(Path("/tmp/preview-refresh-plan.json").read_text(encoding="utf-8"))
-          print(sum(
-              1
-              for site in plan.get("sites", [])
-              if site.get("classification") in {"new", "changed", "needs_rebuild_due_to_missing_artifacts"}
-          ))
-          PY
-          )"
+          REBUILD_COUNT="$(jq -er '[.sites[] | select(.rebuild == true)] | length' "$PREVIEW_PLAN")"
           if ! [[ "$MAX_REBUILD_SITES" =~ ^[0-9]{1,6}$ ]]; then
             echo "::error::max_rebuild_sites must be an integer between 0 and 999999." >&2
             exit 1
           fi
-          echo "Preview rebuilds required: ${REBUILD_COUNT}. Configured limit: ${MAX_REBUILD_SITES}." >> "$GITHUB_STEP_SUMMARY"
-          echo "Sites requiring rebuild: ${REBUILD_COUNT}"
-          echo "Maximum allowed rebuild sites: ${MAX_REBUILD_SITES}"
-          if [ "${REBUILD_COUNT}" -gt "${MAX_REBUILD_SITES}" ]; then
-            echo "Refusing to rebuild ${REBUILD_COUNT} sites because it exceeds max_rebuild_sites=${MAX_REBUILD_SITES}." >&2
-            echo "::error::Review preview-refresh-diagnostics and dispatch a dry run with an appropriate max_rebuild_sites limit." >&2
+          echo "Preview rebuilds required: $REBUILD_COUNT. Configured limit: $MAX_REBUILD_SITES." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$REBUILD_COUNT" -gt "$MAX_REBUILD_SITES" ]; then
+            echo "::error::Plan requires $REBUILD_COUNT rebuilds, exceeding the limit of $MAX_REBUILD_SITES. Review preview-refresh-diagnostics before a manual run." >&2
             exit 1
           fi
+          echo "rebuild_count=$REBUILD_COUNT" >> "$GITHUB_OUTPUT"
 
       - name: Build incremental preview output
         timeout-minutes: 120
@@ -182,7 +157,7 @@ jobs:
                   for key in ("missingSites", "unexpectedSites", "failedSites", "previousPreviewRetainedSites"):
                       print(f"- {key} = {len(summary[key])}", file=report)
               if summary["previousPreviewRetainedSites"]:
-                  print("::warning::Older releases retained. Review preview-refresh-diagnostics before promotion.")
+                  print("::error::Older releases retained. Review preview-refresh-diagnostics.")
           PY
 
       - name: Upload preview refresh diagnostics
@@ -197,29 +172,24 @@ jobs:
             /tmp/fluxnet-preview-refresh/v1/refresh-report.json
             /tmp/fluxnet-preview-refresh/v1/build-index.json
 
-      - name: Upload refreshed preview artifacts to R2
-        if: github.event_name == 'workflow_dispatch' && env.UPLOAD_TO_R2 == 'true'
+      - name: Publish validated previews to R2
+        if: >-
+          success() && steps.validation.outcome == 'success' &&
+          ((github.event_name == 'schedule' && steps.guard.outputs.rebuild_count > 0) ||
+           (github.event_name == 'workflow_dispatch' && inputs.upload_to_r2 == 'true'))
         timeout-minutes: 60
         env:
           RCLONE_CONFIG: ${{ env.RCLONE_CONFIG_PATH }}
         run: |
           set -euo pipefail
-          rclone copy \
-            "${PREVIEW_OUTPUT_DIR}" \
-            "${R2_DESTINATION}" \
-            --progress \
-            --transfers 16 \
-            --checkers 32
-
-      - name: Report hosted metadata status after upload
-        if: github.event_name == 'workflow_dispatch' && env.UPLOAD_TO_R2 == 'true'
-        timeout-minutes: 2
-        run: |
-          set -euo pipefail
-          for url in \
-            "https://fluxnet-preview.keenangroup.info/v1/manifest.json" \
-            "https://fluxnet-preview.keenangroup.info/v1/build-index.json"
-          do
-            status="$(curl -L -s -o /dev/null -w '%{http_code}' "${url}")"
-            echo "${url} -> HTTP ${status}"
+          # Publish the data before the manifests that advertise it.
+          for pattern in '/sites/*/{monthly,weekly,daily,annual}.json' '/sites/*/manifest.json' '/{build-index,refresh-report}.json' '/manifest.json'; do
+            rclone copy "$PREVIEW_OUTPUT_DIR" "$R2_DESTINATION" \
+              --include "$pattern" --checksum --transfers 16 --checkers 32 --stats 1m
           done
+          rclone check "$PREVIEW_OUTPUT_DIR" "$R2_DESTINATION" --include '*.json' --one-way --checkers 32
+          for file in manifest.json build-index.json; do
+            curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+              "https://fluxnet-preview.keenangroup.info/v1/$file" | cmp - "$PREVIEW_OUTPUT_DIR/$file"
+          done
+          echo "Published previews to R2 and verified the public indexes." >> "$GITHUB_STEP_SUMMARY"

@@ -47,18 +47,23 @@ def write_valid_preview(root: Path) -> None:
             "sites": {
                 site_id: {
                     "siteId": site_id,
+                    "productFingerprint": {"value": "test-product"},
                     "artifacts": {"monthly": f"sites/{site_id}/monthly.json"},
                 }
             },
         },
     )
-    write_json(root / "refresh-report.json", {"schemaVersion": 1})
+    write_json(root / "refresh-report.json", {
+        "schemaVersion": 1, "sitesFailed": [], "previousPreviewRetainedCount": 0,
+        "previousPreviewRetainedSites": [], "sitesRebuilt": [site_id],
+    })
     write_json(root / "sites" / site_id / "monthly.json", [{"date": "2020-01"}])
     write_json(
         root / "sites" / site_id / "manifest.json",
         {
             "schemaVersion": 1,
             "siteId": site_id,
+            "productFingerprint": {"value": "test-product"},
             "resolutions": {
                 "monthly": {
                     "path": "monthly.json",
@@ -67,6 +72,13 @@ def write_valid_preview(root: Path) -> None:
             },
         },
     )
+
+
+def refresh_plan(rebuild=True):
+    return {
+        "sites": [{"siteId": "US-Test", "productFingerprint": {"value": "test-product"}, "rebuild": rebuild}],
+        "resolutions": ["monthly"],
+    }
 
 
 class ValidatePreviewArtifactsTests(unittest.TestCase):
@@ -108,13 +120,51 @@ class ValidatePreviewArtifactsTests(unittest.TestCase):
             root = Path(tmp) / "v1"
             write_valid_preview(root)
             plan_path = Path(tmp) / "plan.json"
-            write_json(plan_path, {"sites": [{"siteId": "US-Test"}]})
+            write_json(plan_path, refresh_plan())
 
             summary = module.validate_preview_tree(root, plan_path)
 
         self.assertEqual(summary["errorCount"], 0)
         self.assertEqual(summary["siteCount"], 1)
         self.assertEqual(summary["expectedSiteCount"], 1)
+
+    def test_incomplete_refresh_blocks_publication_even_when_every_file_exists(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "v1"
+            write_valid_preview(root)
+            plan = Path(tmp) / "plan.json"
+            write_json(plan, refresh_plan())
+            report = root / "refresh-report.json"
+            clean = json.loads(report.read_text())
+            for change in [
+                {"sitesFailed": [{"siteId": "US-Test", "status": "requires_icos_license_auth"}]},
+                {"sitesFailed": None},
+                {"previousPreviewRetainedSites": ["US-Test"]},
+                {"previousPreviewRetainedCount": 1},
+                {"sitesRebuilt": []},
+                {"sitesRebuilt": ["US-Other"]},
+            ]:
+                with self.subTest(change=change):
+                    write_json(report, {**clean, **change})
+                    summary = module.validate_preview_tree(root, plan)
+                    self.assertGreater(summary["errorCount"], 0)
+                    self.assertEqual(summary["missingSites"], [])
+            write_json(report, {**clean, "sitesRebuilt": []})
+            write_json(plan, refresh_plan(rebuild=False))
+            self.assertEqual(module.validate_preview_tree(root, plan)["errorCount"], 0)
+
+    def test_stale_product_and_unlisted_resolution_block_publication(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "v1"
+            write_valid_preview(root)
+            plan = Path(tmp) / "plan.json"
+            expected = refresh_plan()
+            expected["sites"][0]["productFingerprint"]["value"] = "new-release"
+            expected["resolutions"].append("annual")
+            write_json(plan, expected)
+            errors = module.validate_preview_tree(root, plan)["errors"]
+            self.assertTrue(any("staged product" in error for error in errors))
+            self.assertTrue(any("missing planned resolutions" in error for error in errors))
 
     def test_local_paths_in_public_metadata_fail(self):
         with TemporaryDirectory() as tmp:

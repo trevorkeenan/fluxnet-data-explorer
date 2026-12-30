@@ -66,9 +66,12 @@ The [Update FLUXNET Preview Artifacts](../.github/workflows/update-preview-artif
 4. Build a complete output tree.
 5. Validate that tree.
 6. Upload diagnostic files as a workflow artifact.
-7. Upload the preview tree only when an authorized manual run explicitly enables it.
+7. Publish time series, site manifests, and indexes in that order when publication is enabled.
+8. Check the uploaded JSON files against the local build and compare both public indexes byte for byte.
 
-Scheduled runs execute every Tuesday at 10:37 UTC. They plan, build, validate, and publish diagnostics, but **do not upload to R2**.
+**Weekly publication** runs every Tuesday at 10:37 UTC. A scheduled run automatically publishes when 1–25 sites require rebuilding and every preceding step succeeds. A zero-change run validates the existing collection and skips the upload. Plans above 25 stop before the build and leave R2 untouched.
+
+Validation requires the planned products and resolutions, an exact match between planned and completed rebuilds, and zero failures or retained older releases. Diagnostics are collected even when a check fails. A failed transfer or public verification also fails the job. In that case inspect R2 before retrying because transfers are incremental.
 
 Manual dispatch accepts:
 
@@ -84,9 +87,9 @@ The `preview-refresh-diagnostics` workflow artifact contains:
 - `refresh-report.json`
 - `build-index.json`
 
-A normal promotion sequence is:
+For a larger batch or a manual refresh, follow these steps.
 
-1. Let scheduled runs, or manual runs with `upload_to_r2=false`, establish a small and stable plan.
+1. Inspect the plan. If necessary, set a one-time manual rebuild limit and run with `upload_to_r2=false`.
 2. Review the diagnostic artifact.
 3. Rerun manually with `upload_to_r2=true`.
 4. Verify the hosted global manifest and representative rebuilt site previews.

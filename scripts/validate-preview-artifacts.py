@@ -55,21 +55,47 @@ def relative(path: Path, root: Path) -> str:
         return str(path)
 
 
-def expected_site_ids(plan_path: Optional[Path], errors: List[str]) -> Optional[set[str]]:
-    if plan_path is None:
-        return None
+def product_fingerprint(entry: Any) -> str:
+    fingerprint = entry.get("productFingerprint") if isinstance(entry, dict) else None
+    value = fingerprint.get("value") if isinstance(fingerprint, dict) else None
+    return value if isinstance(value, str) else ""
+
+
+def validate_refresh_plan(
+    plan_path: Path, report: Dict[str, Any], errors: List[str]
+) -> tuple[Dict[str, str], set[str]]:
+    """A complete-looking tree can still contain retained or partially rebuilt sites."""
     plan = load_json(plan_path, errors)
-    if not isinstance(plan, dict):
-        errors.append(f"{plan_path}: plan is not a JSON object")
-        return None
-    sites = plan.get("sites")
-    if not isinstance(sites, list):
-        errors.append(f"{plan_path}: plan.sites is not a list")
-        return None
-    ids = {site["siteId"] for site in sites if isinstance(site, dict) and isinstance(site.get("siteId"), str) and site["siteId"]}
-    if len(ids) != len(sites):
-        errors.append("plan contains duplicate or missing site IDs")
-    return ids
+    if not isinstance(plan, dict) or not isinstance(plan.get("sites"), list) or not plan["sites"]:
+        errors.append("refresh plan must contain a non-empty list of sites")
+        return {}, set()
+    fingerprints = {}
+    planned = set()
+    for site in plan["sites"]:
+        site_id = site.get("siteId") if isinstance(site, dict) else None
+        if not isinstance(site_id, str) or not site_id or site_id in fingerprints:
+            errors.append("plan contains duplicate or missing site IDs")
+            continue
+        fingerprint = product_fingerprint(site)
+        if not fingerprint:
+            errors.append(f"{site_id}: no current product fingerprint in plan")
+        fingerprints[site_id] = fingerprint
+        if site.get("rebuild"):
+            planned.add(site_id)
+
+    if report.get("sitesFailed") != []:
+        errors.append("refresh report has failures or lacks a failure list")
+    if report.get("previousPreviewRetainedSites") != [] or report.get("previousPreviewRetainedCount") != 0:
+        errors.append("refresh report does not confirm zero retained previews")
+    rebuilt = report.get("sitesRebuilt")
+    if (not isinstance(rebuilt, list) or not all(isinstance(site, str) for site in rebuilt)
+            or sorted(rebuilt) != sorted(planned)):
+        errors.append("rebuilt site IDs do not match the refresh plan")
+    resolutions = plan.get("resolutions")
+    if not isinstance(resolutions, list) or not resolutions or not all(isinstance(r, str) for r in resolutions):
+        errors.append("refresh plan has no requested resolutions")
+        resolutions = []
+    return fingerprints, set(resolutions)
 
 
 def has_local_path_marker(text: str) -> bool:
@@ -117,13 +143,18 @@ def validate_preview_tree(preview_dir: Path, plan_path: Optional[Path]) -> Dict[
         load_json(path, parse_errors)
     errors.extend(parse_errors)
 
-    expected = expected_site_ids(plan_path, errors)
-    expected_count = len(expected) if expected is not None else None
     report_path = preview_dir / "refresh-report.json"
     report = load_json(report_path, errors) if report_path.exists() else {}
     if not isinstance(report, dict):
         errors.append("refresh report is not a JSON object")
         report = {}
+    failures = report.get("sitesFailed", [])
+    if not isinstance(failures, list):
+        errors.append("refresh report contains an invalid failure list")
+        failures = []
+    fingerprints, requested = validate_refresh_plan(plan_path, report, errors) if plan_path else ({}, set())
+    expected = set(fingerprints) if plan_path else None
+    expected_count = len(expected) if expected is not None else None
     manifest = load_json(preview_dir / "manifest.json", errors) if (preview_dir / "manifest.json").exists() else {}
     build_index = load_json(preview_dir / "build-index.json", errors) if (preview_dir / "build-index.json").exists() else {}
     global_sites = manifest.get("sites") if isinstance(manifest, dict) and isinstance(manifest.get("sites"), dict) else {}
@@ -165,6 +196,14 @@ def validate_preview_tree(preview_dir: Path, plan_path: Optional[Path]) -> Dict[
         if not isinstance(resolutions, dict) or not resolutions:
             errors.append(f"{site_id}: missing resolutions object")
             continue
+        if site_id in fingerprints:
+            fingerprint = fingerprints[site_id]
+            index_entry = build_index_sites.get(site_id, {})
+            if product_fingerprint(site_manifest) != fingerprint or product_fingerprint(index_entry) != fingerprint:
+                errors.append(f"{site_id}: staged product differs from the plan")
+            missing_resolutions = requested - set(resolutions)
+            if missing_resolutions:
+                errors.append(f"{site_id}: missing planned resolutions {sorted(missing_resolutions)}")
         for resolution, spec in resolutions.items():
             if not isinstance(spec, dict):
                 errors.append(f"{site_id}/{resolution}: resolution spec is not an object")
@@ -190,7 +229,7 @@ def validate_preview_tree(preview_dir: Path, plan_path: Optional[Path]) -> Dict[
         "missingSites": missing,
         "unexpectedSites": unexpected,
         "previousPreviewRetainedSites": report.get("previousPreviewRetainedSites", []),
-        "failedSites": [item.get("siteId") for item in report.get("sitesFailed", []) if isinstance(item, dict)],
+        "failedSites": [item.get("siteId") for item in failures if isinstance(item, dict)],
         "globalManifestSiteCount": len(global_sites),
         "buildIndexSiteCount": len(build_index_sites),
         "jsonFileCount": len(json_files),

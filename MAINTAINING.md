@@ -191,7 +191,7 @@ python3 scripts/build-shuttle-preview.py \
 
 Review the build report for missing archives, failed sites, and unavailable resolutions. Do not promote incomplete output as a complete production collection.
 
-For incremental updates, follow the [preview refresh guide](fluxnet-preview/README.md#incremental-refresh-workflow), including its plan, validation, and diagnostics steps. Its [GitHub Actions section](fluxnet-preview/README.md#github-actions-preview-refresh) documents the scheduled build/validation workflow and explicit production-promotion switch. Scheduled preview runs do not upload to production automatically.
+For incremental updates, follow the [preview refresh guide](fluxnet-preview/README.md#incremental-refresh-workflow), including its plan, validation, and diagnostics steps. The [weekly workflow](fluxnet-preview/README.md#github-actions-preview-refresh) automatically publishes validated changes to R2 every Tuesday at 10:37 UTC when 1–25 sites require rebuilding. Larger plans stop for review. Manual runs default to dry runs.
 
 ### Production upload
 
