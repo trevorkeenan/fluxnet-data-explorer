@@ -46,7 +46,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.12.8"
+          python-version: "3.12"
 
       - name: Install rclone
         timeout-minutes: 5
@@ -132,11 +132,16 @@ jobs:
           ))
           PY
           )"
+          if ! [[ "$MAX_REBUILD_SITES" =~ ^[0-9]{1,6}$ ]]; then
+            echo "::error::max_rebuild_sites must be an integer between 0 and 999999." >&2
+            exit 1
+          fi
+          echo "Preview rebuilds required: ${REBUILD_COUNT}. Configured limit: ${MAX_REBUILD_SITES}." >> "$GITHUB_STEP_SUMMARY"
           echo "Sites requiring rebuild: ${REBUILD_COUNT}"
           echo "Maximum allowed rebuild sites: ${MAX_REBUILD_SITES}"
           if [ "${REBUILD_COUNT}" -gt "${MAX_REBUILD_SITES}" ]; then
             echo "Refusing to rebuild ${REBUILD_COUNT} sites because it exceeds max_rebuild_sites=${MAX_REBUILD_SITES}." >&2
-            echo "Inspect ${PREVIEW_PLAN}; this may indicate a provider/snapshot issue or a large intentional refresh." >&2
+            echo "::error::Review preview-refresh-diagnostics and dispatch a dry run with an appropriate max_rebuild_sites limit." >&2
             exit 1
           fi
 
@@ -154,6 +159,7 @@ jobs:
             --force
 
       - name: Validate refreshed preview output
+        id: validation
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -162,9 +168,26 @@ jobs:
             --plan "${PREVIEW_PLAN}" \
             --summary-out "${PREVIEW_VALIDATION_SUMMARY}"
 
+      - name: Report preview validation
+        if: always() && steps.validation.outcome != 'skipped'
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          path = Path(os.environ["PREVIEW_VALIDATION_SUMMARY"])
+          if path.exists():
+              summary = json.loads(path.read_text())
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as report:
+                  for key in ("missingSites", "unexpectedSites", "failedSites", "previousPreviewRetainedSites"):
+                      print(f"- {key} = {len(summary[key])}", file=report)
+              if summary["previousPreviewRetainedSites"]:
+                  print("::warning::Older releases retained. Review preview-refresh-diagnostics before promotion.")
+          PY
+
       - name: Upload preview refresh diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: preview-refresh-diagnostics
           if-no-files-found: warn

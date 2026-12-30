@@ -233,6 +233,17 @@
   min-width: 0;
 }
 
+.shuttle-explorer__coverage-mode {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+}
+
+.shuttle-explorer__coverage-mode select {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 275px;
+}
+
 .shuttle-explorer__years-control label {
   flex: 0 0 auto;
   white-space: nowrap;
@@ -1632,4 +1643,15 @@
     padding-right: 6px;
     padding-left: 6px;
   }
+}
+
+.shuttle-explorer__selection-note {
+  font-size: 0.82em;
+  overflow-wrap: anywhere;
+}
+
+.shuttle-explorer [data-role="preview-notice"].is-stale {
+  color: #744107;
+  background: #fff8e6;
+  border-color: #debb80;
 }

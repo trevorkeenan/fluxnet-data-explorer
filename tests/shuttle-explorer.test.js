@@ -967,7 +967,8 @@ test('Preview modal wording and chart axes use polished labels', () => {
     ]
   });
   assert.equal(annualSvg.includes('Annual preview'), true);
-  assert.equal(annualSvg.includes('NEE_VUT_REF (g C m-2 d-1)'), true);
+  assert.equal(annualSvg.includes('NEE_VUT_REF (g C m-2 y-1)'), true);
+  assert.match(annualSvg, /-0\.20 g C m-2 y-1<\/title>/);
   assert.equal(annualSvg.includes('>2018<'), true);
   assert.equal(annualSvg.includes('>2020<'), true);
 });
@@ -3515,7 +3516,7 @@ test('Duplicated external Showing X of Y site summary copy is no longer rendered
   assert.equal(explorerJs.includes('data-role=\\"summary\\"'), false);
 });
 
-test('FLUXNET processed includes both ONEFlux-only and hybrid rows, while other availability labels stay specific', () => {
+test('Hybrid sites can be discovered through either product type', () => {
   const merged = hooks.mergeCatalogRows(
     [],
     [
@@ -3555,7 +3556,7 @@ test('FLUXNET processed includes both ONEFlux-only and hybrid rows, while other 
   assert.equal(hooks.rowMatchesExplorerFilters(bySite['US-Add'], { selectedAvailability: 'Sites with both FLUXNET and additional processed years' }), true);
   assert.equal(hooks.rowMatchesExplorerFilters(bySite['US-Pro'], { selectedAvailability: 'Sites with both FLUXNET and additional processed years' }), false);
   assert.equal(hooks.rowMatchesExplorerFilters(bySite['US-Base'], { selectedAvailability: 'Other processed' }), true);
-  assert.equal(hooks.rowMatchesExplorerFilters(bySite['US-Add'], { selectedAvailability: 'Other processed' }), false);
+  assert.equal(hooks.rowMatchesExplorerFilters(bySite['US-Add'], { selectedAvailability: 'Other processed' }), true);
   assert.equal(bySite['US-Pro'].surfacedProductClassification, 'fluxnet_processed');
   assert.equal(bySite['US-Add'].surfacedProductClassification, 'fluxnet_and_other_processed');
   assert.equal(bySite['US-Base'].surfacedProductClassification, 'other_processed');
@@ -5914,4 +5915,85 @@ test('Supplemental metadata loaders return warnings instead of rejecting when a 
   } finally {
     global.fetch = originalFetch;
   }
+});
+
+test('Coverage modes count only published years of a single product, preserving gaps', () => {
+  const [row] = hooks.mergeCatalogRows([], [], [makeAvailabilitySite('US-Gap', [2018, 2019, 2021, 2022])], [], []).rows;
+  const filter = { yearRangeBounds: { start: 2018, end: 2022, hasBounds: true },
+    yearRange: { start: 2019, end: 2021 }, minimumYears: 3 };
+  const matches = (coverageMode, options) => hooks.rowMatchesExplorerFilters(row, { ...filter, coverageMode, ...options });
+  assert.equal(matches('overlap'), true);
+  assert.equal(matches('within'), false);
+  assert.equal(matches('within', { minimumYears: 2 }), true);
+  assert.equal(matches('every'), false);
+  assert.equal(matches('every', { yearRange: { start: 2018, end: 2019 } }), true);
+  assert.equal(matches('overlap', { yearRange: { start: 2020, end: 2020 } }), false);
+});
+
+test('Loading, filtering, selecting and clearing filters retain the chosen FLUXNET or BASE scope', () => {
+  const site = (start, end) => makeAvailabilitySite('US-Me4', Array.from({ length: end - start + 1 }, (_, i) => start + i));
+  const merged = hooks.mergeCatalogRows([], [], [], [], [site(1996, 2000)], [site(1996, 2026)], [], []);
+  merged.rows = hooks.enrichRowsWithSiteNameLookup(merged.rows, { 'US-Me4': 'Example site' });
+  assert.equal(merged.rows[0].primaryProcessedProduct, merged.rows[0].surfacedProducts[0]);
+  const explorer = Object.create(hooks.Explorer.prototype);
+  explorer.state = { selectedKeys: {}, page: 1, yearRangeBounds: { start: 1996, end: 2026, hasBounds: true } };
+  explorer.populateFilters = explorer.render = explorer.trackExplorerLoadedOnce = () => {};
+  explorer.applyLoadedSnapshotState(merged);
+  const [row] = explorer.state.rows;
+  assert.equal(row.length_years, 31);
+  assert.equal(hooks.siteAvailableYearCount(row), 31);
+  assert.match(row.years, /1996-2000.*1996-2026/);
+  const filter = (availability, start, minimumYears) => {
+    Object.assign(explorer.state, { selectedAvailabilities: availability ? [availability] : [],
+      yearRangeStart: start, yearRangeEnd: 2026, minimumYears });
+    explorer.updateDerivedState();
+    return explorer.state.filteredRows;
+  };
+  assert.equal(filter('FLUXNET processed', 2026, 1).length, 0);
+  assert.equal(filter('FLUXNET processed', 1996, 30).length, 0);
+  const flux = filter('FLUXNET processed', 1996, 5);
+  assert.equal(flux[0].length_years, 5);
+  explorer.selectRows(flux, true);
+  const base = filter('Other processed', 2026, 30);
+  assert.equal(base[0].length_years, 31);
+  const downloads = () => hooks.partitionRowsByBulkSource(explorer.getSelectedRows()).ameriFluxRows.map(r => r.api_data_product);
+  const citations = () => hooks.buildCitationRows(explorer.getSelectedSitesForPolicyTools()).map(r => r.citationProduct);
+  assert.deepEqual(downloads(), ['FLUXNET2015']);
+  assert.deepEqual(citations(), ['FLUXNET2015']);
+  explorer.selectRows(base, true);
+  filter('', 1996, 1);
+  assert.deepEqual(downloads(), ['BASE-BADM']);
+  assert.deepEqual(citations(), ['BASE-BADM']);
+});
+
+test('BASE-only results cannot inherit a Shuttle link, DOI, source or release warning', () => {
+  const row = makeCatalogRow({ site_id: 'US-Ha1', first_year: 2020, last_year: 2025,
+    data_hub: 'AmeriFlux', product_id: '10.test/flux', product_citation: 'Flux only', download_link: 'https://example.org/ha1.zip' });
+  const [site] = hooks.mergeCatalogRows([row], [], [], [], [], [makeAvailabilitySite('US-Ha1', [2026])], [], []).rows;
+  const period = { yearRange: { start: 2026, end: 2026 }, yearRangeBounds: { start: 2020, end: 2026, hasBounds: true } };
+  assert.equal(hooks.filterExplorerRow(site, { ...period, selectedSource: 'FLUXNET Shuttle' }), null);
+  const baseCitation = hooks.buildCitationRows([site]).find(item => item.citationProduct === 'BASE-BADM');
+  assert.equal(baseCitation.rawIdentifier, '');
+  assert.equal(baseCitation.rawCitation, '');
+  const base = hooks.filterExplorerRow(site, period);
+  assert.equal(base.primarySourceLabel, 'AmeriFlux');
+  assert.equal(base.product_id, '');
+  assert.equal(hooks.partitionRowsByBulkSource([base]).shuttleRows.length, 0);
+  assert.equal(hooks.buildCitationRows([base])[0].rawIdentifier, '');
+  assert.equal(hooks.previewReleaseWarning(site, { product: { lastYear: '2025' } }), '');
+  assert.match(hooks.previewReleaseWarning(site, { product: { lastYear: '2024' } }), /2024.*2025/);
+  assert.match(hooks.previewReleaseWarning(site, { product: { id: '10.test/old' } }), /different release/);
+});
+
+test('Legacy preview units and axis range are corrected without changing values or overriding provider units', () => {
+  const legacy = { unit: 'kPa', sourceColumn: 'VPD_F' };
+  assert.equal(preview.variableDefinition('VPD', { ...legacy, unitSource: 'BIFVARINFO' }, 'monthly').unit, 'kPa');
+  assert.equal(preview.variableDefinition('P', { unit: 'mm d-1' }, 'annual').unit, 'mm y-1');
+  assert.equal(preview.variableDefinition('P', { unit: 'mm d-1' }, 'monthly').unit, 'mm d-1');
+  const svg = hooks.buildPreviewChartSvg({ variable: 'VPD', variableMeta: legacy, resolution: 'monthly',
+    records: [{ date: '2019-01', value: null }, { date: '2020-01', value: 9.62 }, { date: '2021-01', value: null }] });
+  assert.match(svg, /\(hPa\)/);
+  assert.match(svg, /9\.62 hPa<\/title>/);
+  assert.match(svg, />2019</);
+  assert.match(svg, />2021</);
 });

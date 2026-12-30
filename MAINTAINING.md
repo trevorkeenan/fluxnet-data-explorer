@@ -32,7 +32,10 @@ source .venv/bin/activate
 python -m pip install -r requirements-dev.txt
 node --test tests/shuttle-explorer.test.js
 python -m pytest tests
+bash tests/browser-smoke.sh
 ```
+
+The browser check uses synthetic records and an isolated Chrome profile. Set `CHROME_BIN` to the Chrome executable when it is unavailable as `google-chrome`.
 
 JavaScript tests include generated shell-script checks, which also require Bash and standard Unix command-line utilities. Run the tests without contacting production download services; the download regression tests use mocks.
 

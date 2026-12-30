@@ -180,7 +180,7 @@
     VPD: {
       key: "VPD",
       label: "Vapor pressure deficit",
-      defaultUnit: "kPa",
+      defaultUnit: "hPa",
       description: "Atmospheric evaporative demand expressed as vapor pressure deficit.",
       preferredAxisLabel: "VPD"
     },
@@ -297,7 +297,7 @@
     ).trim().replace(/\/+$/g, "");
   }
 
-  function variableDefinition(variableKey, siteVariableMeta) {
+  function variableDefinition(variableKey, siteVariableMeta, resolution) {
     var key = normalizeVariableKey(variableKey);
     var registryEntry = VARIABLE_REGISTRY[key] || {
       key: key,
@@ -308,11 +308,22 @@
     };
     var siteMeta = siteVariableMeta && typeof siteVariableMeta === "object" ? siteVariableMeta : {};
     var unit = String(siteMeta.unit || registryEntry.defaultUnit || "").trim();
+    // Older Shuttle manifests used daily defaults for YY and kPa for
+    // unscaled FLUXMET VPD_F. Never replace an explicit provider unit.
+    if (!siteMeta.unitSource) {
+      if (resolution === "annual" && (unit === "g C m-2 d-1" || unit === "mm d-1")) {
+        unit = unit.replace(" d-1", " y-1");
+      }
+      if (key === "VPD" && unit === "kPa" && siteMeta.sourceColumn === "VPD_F") {
+        unit = "hPa";
+      }
+    }
     var label = String(siteMeta.label || registryEntry.label || key).trim();
     return {
       key: key,
       label: label,
       unit: unit,
+      unitSource: siteMeta.unitSource || "",
       description: String(siteMeta.description || registryEntry.description || "").trim(),
       preferredAxisLabel: label + (unit ? " (" + unit + ")" : "")
     };
@@ -417,6 +428,7 @@
       source: String(payload.source || PREVIEW_SOURCE_LABEL),
       productLabel: String(payload.productLabel || payload.product_label || "Site Data Preview"),
       dateRange: Array.isArray(payload.dateRange || payload.date_range) ? (payload.dateRange || payload.date_range).slice(0, 2) : [],
+      product: payload.product || null,
       lastPreviewBuild: String(payload.lastPreviewBuild || payload.last_preview_build || ""),
       resolutions: resolutions,
       notice: String(payload.notice || ""),
@@ -676,7 +688,7 @@
           siteManifest: siteManifest,
           resolution: resolvedResolution,
           variable: resolvedVariable,
-          variableMeta: variableDefinition(resolvedVariable, siteMeta),
+          variableMeta: variableDefinition(resolvedVariable, siteMeta, resolvedResolution),
           records: normalizeTimeSeriesRecords(payload, resolvedVariable)
         };
       });

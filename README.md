@@ -16,6 +16,18 @@ Use the hosted application without installing software. The Explorer is a discov
 
 **Select all (all sites)** includes sites outside your current filters. Table and site-CSV exports contain metadata, not the underlying flux observations.
 
+## Choose a time period
+
+**Product coverage** applies the source, processing level and time requirements to each product separately. A longer BASE record cannot extend a FLUXNET record. For example, to find FLUXNET products spanning 2015 through 2024, select **FLUXNET processed**, set the year sliders, and choose **Every year in selected period**.
+
+- **Any overlap** requires at least one year in the period and applies the minimum to the full product record.
+- **Minimum years within selected period** counts only available years inside the period. They can be nonconsecutive.
+- **Every year in selected period** requires all years in the period. The minimum slider is disabled.
+
+The table shows the full coverage of matching products and counts each year once per site. Published years do not guarantee complete variables or observations. Preview counts include numeric values that may be gap-filled. Check the release warning if the preview differs from the download.
+
+Selections keep the matching products for downloads and citations even after a filter reset. Reselect a site to use its new matches. **Select all (all sites)** includes all displayed product types across the full catalog.
+
 ## Data sources and coverage
 
 The Explorer combines committed metadata snapshots with live AmeriFlux and FLUXNET2015 availability queries. Source and network labels can overlap; they are not counts of independent datasets.

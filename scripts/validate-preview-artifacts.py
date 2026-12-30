@@ -55,7 +55,7 @@ def relative(path: Path, root: Path) -> str:
         return str(path)
 
 
-def expected_site_count(plan_path: Optional[Path], errors: List[str]) -> Optional[int]:
+def expected_site_ids(plan_path: Optional[Path], errors: List[str]) -> Optional[set[str]]:
     if plan_path is None:
         return None
     plan = load_json(plan_path, errors)
@@ -66,7 +66,10 @@ def expected_site_count(plan_path: Optional[Path], errors: List[str]) -> Optiona
     if not isinstance(sites, list):
         errors.append(f"{plan_path}: plan.sites is not a list")
         return None
-    return len(sites)
+    ids = {site["siteId"] for site in sites if isinstance(site, dict) and isinstance(site.get("siteId"), str) and site["siteId"]}
+    if len(ids) != len(sites):
+        errors.append("plan contains duplicate or missing site IDs")
+    return ids
 
 
 def has_local_path_marker(text: str) -> bool:
@@ -89,6 +92,14 @@ def validate_variable_metadata(site_id: str, resolution: str, spec: Dict[str, An
         missing = [field for field in ("available", "label", "unit") if field not in metadata]
         if missing:
             errors.append(f"{site_id}/{resolution}/{variable}: missing metadata field(s): {', '.join(missing)}")
+        unit = str(metadata.get("unit") or "").strip()
+        if metadata.get("available") and not unit:
+            errors.append(f"{site_id}/{resolution}/{variable}: missing unit")
+        if resolution == "annual" and variable.startswith(("GPP_", "RECO_", "NEE_", "P")) and unit.endswith(" d-1"):
+            errors.append(f"{site_id}/{resolution}/{variable}: daily unit on annual sum")
+        if (variable == "VPD" and metadata.get("sourceColumn") == "VPD_F"
+                and unit == "kPa" and metadata.get("unitSource") != "BIFVARINFO"):
+            errors.append(f"{site_id}/{resolution}/VPD: unverified kPa unit for VPD_F")
 
 
 def validate_preview_tree(preview_dir: Path, plan_path: Optional[Path]) -> Dict[str, Any]:
@@ -106,13 +117,24 @@ def validate_preview_tree(preview_dir: Path, plan_path: Optional[Path]) -> Dict[
         load_json(path, parse_errors)
     errors.extend(parse_errors)
 
-    expected_count = expected_site_count(plan_path, errors)
+    expected = expected_site_ids(plan_path, errors)
+    expected_count = len(expected) if expected is not None else None
+    report_path = preview_dir / "refresh-report.json"
+    report = load_json(report_path, errors) if report_path.exists() else {}
+    if not isinstance(report, dict):
+        errors.append("refresh report is not a JSON object")
+        report = {}
     manifest = load_json(preview_dir / "manifest.json", errors) if (preview_dir / "manifest.json").exists() else {}
     build_index = load_json(preview_dir / "build-index.json", errors) if (preview_dir / "build-index.json").exists() else {}
     global_sites = manifest.get("sites") if isinstance(manifest, dict) and isinstance(manifest.get("sites"), dict) else {}
     build_index_sites = build_index.get("sites") if isinstance(build_index, dict) and isinstance(build_index.get("sites"), dict) else {}
     site_dirs = sorted(path for path in sites_dir.iterdir() if path.is_dir()) if sites_dir.exists() else []
 
+    actual = {site.name for site in site_dirs}
+    missing = sorted(expected - actual) if expected is not None else []
+    unexpected = sorted(actual - expected) if expected is not None else []
+    if missing or unexpected:
+        errors.append(f"site IDs differ from plan, missing {missing}, unexpected {unexpected}")
     if expected_count is not None and len(site_dirs) != expected_count:
         errors.append(f"site directory count {len(site_dirs)} does not match expected plan site count {expected_count}")
     if len(global_sites) != len(site_dirs):
@@ -165,6 +187,10 @@ def validate_preview_tree(preview_dir: Path, plan_path: Optional[Path]) -> Dict[
         "previewDir": str(preview_dir),
         "expectedSiteCount": expected_count,
         "siteCount": len(site_dirs),
+        "missingSites": missing,
+        "unexpectedSites": unexpected,
+        "previousPreviewRetainedSites": report.get("previousPreviewRetainedSites", []),
+        "failedSites": [item.get("siteId") for item in report.get("sitesFailed", []) if isinstance(item, dict)],
         "globalManifestSiteCount": len(global_sites),
         "buildIndexSiteCount": len(build_index_sites),
         "jsonFileCount": len(json_files),

@@ -54,6 +54,8 @@ Review the plan, validation summary, refresh report, and build index. Check rebu
 
 For a local production upload, follow the [production upload precautions](../MAINTAINING.md#production-upload), using the reviewed `/tmp/fluxnet-preview-refresh/v1` tree as the source in place of `$PREVIEW_DATA_ROOT/fluxnet-preview/v1`.
 
+During incremental refresh the builder corrects known legacy FLUXMET unit labels in the copied site manifests. It preserves numeric values, explicit provider units and each original build timestamp. New builds read grouped or flat BIFVARINFO records for each resolution. The validator checks the actual site IDs against the plan and reports failed builds and retained older releases separately.
+
 ## GitHub Actions preview refresh
 
 The [Update FLUXNET Preview Artifacts](../.github/workflows/update-preview-artifacts.yml) workflow follows the same sequence:

@@ -1,8 +1,23 @@
 name: Test catalog refresh
 
 "on":
+  push:
+    branches: [main]
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - ".github/**"
+      - "assets/*.js"
+      - "assets/*.css"
+      - "index.html"
+      - "fluxnet-preview/**"
+      - "requirements-dev.txt"
   pull_request:
     paths:
+      - "assets/*.js"
+      - "assets/*.css"
+      - "index.html"
+      - "fluxnet-preview/**"
       - "scripts/**"
       - "tests/**"
       - ".github/**"
@@ -28,7 +43,12 @@ jobs:
           node-version: "22"
       - name: Install development dependencies
         run: python -m pip install -r requirements-dev.txt
+      - name: Check browser scripts
+        run: |
+          for script in assets/*.js; do node --check "$script"; done
       - name: Python regression tests
         run: python -m pytest tests -q
       - name: Browser logic regression tests
         run: node --test tests/shuttle-explorer.test.js
+      - name: Test rendered Explorer and exports in Chrome
+        run: bash tests/browser-smoke.sh

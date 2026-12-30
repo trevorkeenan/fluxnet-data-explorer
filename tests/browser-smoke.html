@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Explorer browser regression test</title>
+<link rel="stylesheet" href="../assets/shuttle-explorer.css">
+<output id="result">Running</output>
+<div id="fixture"></div>
+<script src="../assets/data-preview.js"></script>
+<script src="../assets/shuttle-explorer.js"></script>
+<script>
+'use strict';
+const result = document.getElementById('result');
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+function change(control, value) {
+  control.value = value;
+  control.dispatchEvent(new Event('change', { bubbles: true }));
+}
+window.addEventListener('error', event => {
+  result.dataset.result = 'failed';
+  result.textContent = event.message;
+});
+
+document.addEventListener('DOMContentLoaded', () => {
+  // Exercise the real controls and script generator without provider requests.
+  const hooks = window.ShuttleExplorerTestHooks;
+  hooks.Explorer.prototype.loadPreviewAvailability = () => {};
+  const explorer = new hooks.Explorer(document.getElementById('fixture'));
+  const site = years => ({ site_id: 'US-Me4', publish_years: years, first_year: years[0], last_year: years.at(-1) });
+  const years = Array.from({ length: 31 }, (_, index) => 1996 + index);
+  const snapshot = hooks.mergeCatalogRows([], [], [], [], [site(years.slice(0, 5))], [site(years)], [], []);
+  explorer.applyLoadedSnapshotState(snapshot);
+  const b = explorer.bindings;
+  const flux = b.availabilityFilter.querySelector('input[value="FLUXNET processed"]');
+  check(b.tbody.textContent.includes('1996-2026'), 'Missing BASE coverage');
+  flux.click();
+  check(!b.tbody.textContent.includes('BASE') && b.tbody.textContent.includes('1996-2000'), 'Wrong FLUXNET coverage');
+  b.tbody.querySelector('[data-role="row-select"]').click();
+  change(b.yearRangeStartFilter, '2026');
+  check(!b.tbody.querySelector('[data-role="row-select"]'), 'FLUXNET matched a BASE-only year');
+  check(b.selectionCount.textContent.includes('outside current results'), 'Missing hidden selection warning');
+  b.reset.click();
+  const script = explorer.buildDownloadAllSelectedScript(explorer.getSelectedRows());
+  check(script.includes('US-Me4\tFLUXNET2015') && !script.includes('US-Me4\tBASE-BADM'), 'Wrong files after reset');
+  const citations = hooks.buildCitationRows(explorer.getSelectedSitesForPolicyTools());
+  check(citations.length === 1 && citations[0].citationProduct === 'FLUXNET2015', 'Wrong citations after reset');
+  check(b.tbody.textContent.includes('Reselect'), 'Product scope changed silently');
+  change(b.coverageMode, 'every');
+  check(b.minimumYearsFilter.disabled && !b.tbody.textContent.includes('FLUXNET:'), 'Full-period filter failed');
+  b.selectFiltered.click();
+  check(explorer.buildDownloadAllSelectedScript(explorer.getSelectedRows()).includes('US-Me4\tBASE-BADM'), 'Missing BASE');
+  b.reset.click();
+  check(!b.minimumYearsFilter.disabled && b.coverageMode.value === 'overlap', 'Reset failed');
+
+  explorer.clearAllSelection();
+  const request = { site_id: 'US-Req', source_origin: 'efd', data_hub: 'EFD',
+    download_mode: 'request_page', network_tokens: [], _selection_key: 'request' };
+  explorer.applyLoadedSnapshotState({ rows: [request] });
+  b.selectFiltered.click();
+  check(b.bulkWarning.textContent.includes('1 request-only'), 'Missing separate access warning');
+
+  Object.assign(explorer.state, {
+    previewDrawerOpen: true, previewMode: 'ready', previewActiveRow: { site_id: 'US-Test', last_year: 2025 },
+    previewSiteManifest: { product: { lastYear: 2024 }, resolutions: { monthly: { variables: { VPD: {} } } } },
+    previewVariable: 'VPD', previewResolution: 'monthly',
+    previewSeriesResult: { variable: 'VPD', resolution: 'monthly',
+      variableMeta: { unit: 'kPa', sourceColumn: 'VPD_F' },
+      records: [{ date: '2024-01', value: null }, { date: '2024-02', value: 0 }] }
+  });
+  explorer.renderPreviewDrawer();
+  check(b.previewNotice.textContent.includes('ends in 2024'), 'Missing release warning');
+  check(b.previewStatus.textContent.includes('1 of 2 months'), 'Wrong value count');
+  check(b.previewChart.textContent.includes('hPa'), 'Incorrect VPD axis');
+  if (result.dataset.result !== 'failed') {
+    result.dataset.result = 'passed';
+    result.textContent = 'Browser regression checks passed';
+  }
+});
+</script>

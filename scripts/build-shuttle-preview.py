@@ -106,7 +106,7 @@ VARIABLE_METADATA: Dict[str, Dict[str, str]] = {
     "LE": {"label": "Latent heat flux", "description": "Latent heat exchange between land surface and atmosphere.", "unit": "W m-2"},
     "H": {"label": "Sensible heat flux", "description": "Sensible heat exchange between land surface and atmosphere.", "unit": "W m-2"},
     "TA": {"label": "Air temperature", "description": "Near-surface air temperature.", "unit": "deg C"},
-    "VPD": {"label": "Vapor pressure deficit", "description": "Atmospheric evaporative demand expressed as vapor pressure deficit.", "unit": "kPa"},
+    "VPD": {"label": "Vapor pressure deficit", "description": "Atmospheric evaporative demand expressed as vapor pressure deficit.", "unit": "hPa"},
     "SW_IN": {"label": "Incoming shortwave radiation", "description": "Incoming shortwave radiation at the site.", "unit": "W m-2"},
     "P": {"label": "Precipitation", "description": "Precipitation aggregated to the preview resolution.", "unit": "mm d-1"},
 }
@@ -1100,19 +1100,40 @@ def read_bifvarinfo_metadata(zip_file: zipfile.ZipFile, member: Optional[str]) -
     if not member:
         return {}
     lookup: Dict[str, Dict[str, str]] = {}
+    groups: Dict[str, Dict[str, str]] = {}
     try:
-        with text_reader_from_zip(zip_file, member) as handle:
-            reader = csv.DictReader(handle)
-            for row in reader:
-                variable = first_field(row, ["variable", "variable_name", "var", "name", "field", "column", "column_name"])
-                if not variable:
-                    continue
+        raw = zip_file.read(member)
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            # Some BIFVARINFO releases encode the micro sign as a single byte.
+            text = raw.decode("latin-1")
+        for row in csv.DictReader(io.StringIO(text, newline="")):
+            variable = first_field(row, ["variable", "variable_name", "var", "name", "field", "column", "column_name"])
+            if not variable:
+                continue
+            # Long-form BIFVARINFO groups the name, unit and definition by ID.
+            if row.get("VARIABLE_GROUP") == "GRP_VAR_INFO" and row.get("GROUP_ID"):
+                group = groups.setdefault(row["GROUP_ID"], {})
+                group[variable] = (row.get("DATAVALUE") or "").strip()
+            elif "VARIABLE_GROUP" not in row:
                 unit = first_field(row, ["unit", "units", "variable_unit", "var_unit"])
                 label = first_field(row, ["label", "description", "long_name", "variable_description", "comment"])
                 lookup[normalize_column_name(variable)] = {"unit": unit, "label": label}
-    except (OSError, csv.Error, UnicodeDecodeError):
+    except (OSError, csv.Error):
         return {}
+    for group in groups.values():
+        name = normalize_column_name(group.get("VAR_INFO_VARNAME", ""))
+        if name and group.get("VAR_INFO_UNIT"):
+            lookup[name] = {"unit": group["VAR_INFO_UNIT"], "label": group.get("VAR_INFO_DEFINITION", "")}
     return lookup
+
+
+def default_variable_unit(variable: str, resolution: str) -> str:
+    unit = VARIABLE_METADATA[variable]["unit"]
+    if resolution == ANNUAL_RESOLUTION and unit.endswith(" d-1"):
+        return unit.removesuffix(" d-1") + " y-1"
+    return unit
 
 
 def variable_manifest_metadata(
@@ -1120,6 +1141,7 @@ def variable_manifest_metadata(
     source_column: Optional[str],
     bif_metadata: Dict[str, Dict[str, str]],
     records: Sequence[Dict[str, Any]],
+    resolution: str,
 ) -> Dict[str, Any]:
     defaults = VARIABLE_METADATA[variable]
     source_meta = bif_metadata.get(normalize_column_name(source_column or ""), {})
@@ -1127,7 +1149,8 @@ def variable_manifest_metadata(
     return {
         "label": defaults["label"],
         "description": defaults["description"],
-        "unit": source_meta.get("unit") or defaults["unit"],
+        "unit": source_meta.get("unit") or default_variable_unit(variable, resolution),
+        "unitSource": "BIFVARINFO" if source_meta.get("unit") else "FLUXMET",
         "available": bool(source_column and non_null_count),
         "sourceColumn": source_column,
         "nonNullCount": non_null_count,
@@ -1200,7 +1223,7 @@ def parse_resolution_preview_from_zip(zip_path: Path, resolution: str) -> Resolu
                         category="no_target_variables",
                     )
                 variable_metadata = {
-                    variable: variable_manifest_metadata(variable, source_columns.get(variable), bif_metadata, records)
+                    variable: variable_manifest_metadata(variable, source_columns.get(variable), bif_metadata, records, resolution)
                     for variable in STANDARD_TARGET_VARIABLES
                 }
                 preview = ResolutionPreview(
@@ -1776,6 +1799,28 @@ def previous_preview_dir_from_plan(plan: Optional[Dict[str, Any]]) -> Optional[P
     return Path(value) if value else None
 
 
+def update_legacy_units(output_dir: Path) -> None:
+    """Repair old fallback labels in staged manifests without touching series or build dates."""
+    for path in (output_dir / "sites").glob("*/manifest.json"):
+        manifest = read_json_if_exists(path)
+        if not manifest:
+            continue
+        changed = False
+        for resolution, spec in manifest.get("resolutions", {}).items():
+            for key, meta in spec.get("variables", {}).items():
+                if key not in VARIABLE_METADATA or meta.get("unitSource"):
+                    continue
+                if key == "VPD" and meta.get("sourceColumn") != "VPD_F":
+                    continue
+                legacy = "kPa" if key == "VPD" else VARIABLE_METADATA[key]["unit"]
+                unit = default_variable_unit(key, resolution)
+                if unit != legacy and meta.get("unit") == legacy and meta.get("sourceColumn") in VARIABLE_ALIASES[key]:
+                    meta.update(unit=unit, unitSource="FLUXMET")
+                    changed = True
+        if changed:
+            write_json(path, manifest)
+
+
 def copy_previous_preview_tree(previous_dir: Optional[Path], output_dir: Path, log: LogFunc) -> bool:
     if previous_dir is None:
         return False
@@ -1789,6 +1834,7 @@ def copy_previous_preview_tree(previous_dir: Optional[Path], output_dir: Path, l
         log(f"Previous preview directory does not exist; cannot prefill unchanged artifacts: {previous_dir}")
         return False
     shutil.copytree(previous_dir, output_dir, dirs_exist_ok=True)
+    update_legacy_units(output_dir)
     log(f"Copied previous preview artifacts from {previous_dir} to {output_dir}")
     return True
 

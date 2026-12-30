@@ -99,6 +99,7 @@ def test_actual_ads_404_and_icos_timeout_publish_other_sources(assets):
 
 
 def test_repeated_failures_preserve_success_and_recovery_clears_status(assets):
+    expected_rows = len(json.loads((assets / "icos_direct_fluxnet.json").read_text())["rows"])
     callbacks = fresh_callbacks()
     callbacks[1] = icos_timeout
     first = run_catalog(assets, callbacks)
@@ -112,7 +113,7 @@ def test_repeated_failures_preserve_success_and_recovery_clears_status(assets):
     assert third["source_statuses"]["ICOS-direct"] == {
         "status": "fresh", "last_successful_refresh_at": LATER,
         "last_successful_refresh_date": LATER[:10], "last_refresh_attempt_at": LATER,
-        "published_row_count": 365,
+        "published_row_count": expected_rows,
     }
     assert third["status"] == "fresh"
     assert catalog.main(["--assets-dir", str(assets), "--check-health"]) == 0
@@ -170,6 +171,10 @@ def test_corrupt_same_length_fallback_blocks_publication(assets):
 
 
 def test_suspicious_site_loss_retains_snapshot_and_flags_reason(assets):
+    baseline = json.loads((assets / "icos_direct_fluxnet.json").read_text())
+    id_column = baseline["columns"].index("site_id")
+    expected_sites = len({row[id_column] for row in baseline["rows"]})
+
     def incomplete(directory):
         path = directory / "icos_direct_fluxnet.json"
         payload = json.loads(path.read_text())
@@ -180,7 +185,7 @@ def test_suspicious_site_loss_retains_snapshot_and_flags_reason(assets):
     callbacks[1] = incomplete
     before = (assets / "icos_direct_fluxnet.csv").read_bytes()
     report = run_catalog(assets, callbacks)
-    assert "retained 1/365" in report["source_statuses"]["ICOS-direct"]["reason"]
+    assert f"retained 1/{expected_sites}" in report["source_statuses"]["ICOS-direct"]["reason"]
     assert (assets / "icos_direct_fluxnet.csv").read_bytes() == before
 
 

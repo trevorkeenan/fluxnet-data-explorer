@@ -70,6 +70,39 @@ def write_valid_preview(root: Path) -> None:
 
 
 class ValidatePreviewArtifactsTests(unittest.TestCase):
+    def test_rejects_inconsistent_units_and_accepts_provider_metadata(self):
+        variables = variable_metadata()
+        variables["VPD"].update(unit="kPa", sourceColumn="VPD_F")
+        variables["NEE_VUT_REF"]["unit"] = "g C m-2 d-1"
+        variables["P"]["unit"] = "mm d-1"
+        variables["TA"]["unit"] = ""
+        errors = []
+        module.validate_variable_metadata("US-Test", "annual", {"variables": variables}, errors)
+        self.assertEqual(len(errors), 4)
+        self.assertTrue(any("unverified kPa" in error for error in errors))
+        self.assertEqual(sum("daily unit" in error for error in errors), 2)
+        variables["VPD"]["unitSource"] = "BIFVARINFO"
+        variables["TA"]["unit"] = "deg C"
+        errors = []
+        module.validate_variable_metadata("US-Test", "monthly", {"variables": variables}, errors)
+        self.assertEqual(errors, [])
+
+    def test_equal_site_counts_do_not_hide_missing_or_retained_products(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "v1"
+            write_valid_preview(root)
+            plan = Path(tmp) / "plan.json"
+            write_json(plan, {"sites": [{"siteId": "US-Next"}]})
+            write_json(root / "refresh-report.json", {
+                "previousPreviewRetainedSites": ["US-Test"], "sitesFailed": [{"siteId": "US-Test"}],
+            })
+            summary = module.validate_preview_tree(root, plan)
+        self.assertGreater(summary["errorCount"], 0)
+        self.assertEqual(summary["missingSites"], ["US-Next"])
+        self.assertEqual(summary["unexpectedSites"], ["US-Test"])
+        self.assertEqual(summary["previousPreviewRetainedSites"], ["US-Test"])
+        self.assertEqual(summary["failedSites"], ["US-Test"])
+
     def test_valid_preview_tree_passes(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp) / "v1"

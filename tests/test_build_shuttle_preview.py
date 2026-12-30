@@ -135,6 +135,70 @@ def snapshot_row(site_id: str, url: str = "https://example.test/product.zip") ->
 class ShuttlePreviewBuilderTests(unittest.TestCase):
     ICOS_URL = "https://data.icos-cp.eu/licence_accept?ids=%5B%22SR8Y7XJE2CuwVkPh9WO7iXKF%22%5D"
 
+    def test_fallback_units_follow_resolution_without_scaling_values(self):
+        with TemporaryDirectory() as tmp:
+            path = write_zip(Path(tmp) / "site.zip", {
+                "AMF_US-Test_FLUXNET_FLUXMET_MM_2020-2021_v1.3_r1.csv": monthly_csv().replace("-9999", "12"),
+                "AMF_US-Test_FLUXNET_FLUXMET_YY_2020-2021_v1.3_r1.csv": annual_csv().replace("-9999", "144"),
+            })
+            for resolution, period, precip in [("monthly", "d", 12), ("annual", "y", 144)]:
+                preview = module.parse_resolution_preview_from_zip(path, resolution)
+                for key, value, unit in [
+                    ("NEE_VUT_REF", -0.8, f"g C m-2 {period}-1"),
+                    ("GPP_NT_VUT_REF", 9.99, f"g C m-2 {period}-1"),
+                    ("RECO_NT_VUT_REF", 2.1, f"g C m-2 {period}-1"),
+                    ("P", precip, f"mm {period}-1"), ("VPD", 0.7, "hPa"), ("TA", 12.4, "deg C"),
+                ]:
+                    with self.subTest(resolution=resolution, variable=key):
+                        self.assertEqual(preview.records[0][key], value)
+                        self.assertEqual(preview.variable_metadata[key]["unit"], unit)
+                        self.assertEqual(preview.variable_metadata[key]["unitSource"], "FLUXMET")
+
+    def test_grouped_latin1_metadata_by_group_id_and_resolution(self):
+        with TemporaryDirectory() as tmp:
+            files = {}
+            for code, data, unit in [("MM", monthly_csv(), "gC m-2 d-1"), ("YY", annual_csv(), "gC m-2 y-1")]:
+                files[f"AMF_US-Test_FLUXNET_FLUXMET_{code}_2020-2021_v1.3_r1.csv"] = data
+                files[f"AMF_US-Test_FLUXNET_BIFVARINFO_{code}_2020-2021_v1.3_r1.csv"] = (
+                    "SITE_ID,GROUP_ID,VARIABLE_GROUP,VARIABLE,DATAVALUE\n"
+                    "US-Test,1,GRP_VAR_INFO,VAR_INFO_VARNAME,VPD_F\n"
+                    f"US-Test,2,GRP_VAR_INFO,VAR_INFO_UNIT,{unit}\n"
+                    "US-Test,1,GRP_VAR_INFO,VAR_INFO_UNIT,kPa\n"
+                    "US-Test,2,GRP_VAR_INFO,VAR_INFO_VARNAME,NEE_VUT_REF\n"
+                    "US-Test,3,GRP_VAR_INFO,VAR_INFO_UNIT,µmol\n"
+                ).encode("latin-1")
+            path = write_zip(Path(tmp) / "site.zip", files)
+            for resolution, period in [("monthly", "d"), ("annual", "y")]:
+                preview = module.parse_resolution_preview_from_zip(path, resolution)
+                self.assertEqual(preview.variable_metadata["NEE_VUT_REF"]["unit"], f"gC m-2 {period}-1")
+                self.assertEqual(preview.variable_metadata["VPD"]["unit"], "kPa")
+                self.assertEqual(preview.variable_metadata["VPD"]["unitSource"], "BIFVARINFO")
+                self.assertEqual(preview.records[0]["VPD"], 0.7)
+
+    def test_incremental_copy_repairs_only_legacy_units_in_output(self):
+        with TemporaryDirectory() as tmp:
+            previous, output = Path(tmp) / "previous", Path(tmp) / "output"
+            relative = Path("sites/US-Test/manifest.json")
+            variables = {
+                "P": {"sourceColumn": "P_F", "unit": "mm d-1"},
+                "VPD": {"sourceColumn": "VPD_F", "unit": "kPa"},
+            }
+            payload = {"lastPreviewBuild": "old", "resolutions": {
+                "annual": {"variables": variables},
+                "monthly": {"variables": {"VPD": {**variables["VPD"], "unitSource": "BIFVARINFO"}}},
+            }}
+            (previous / relative).parent.mkdir(parents=True)
+            (previous / relative).write_text(json.dumps(payload))
+            module.copy_previous_preview_tree(previous, output, lambda message: None)
+            module.update_legacy_units(output)
+            current = json.loads((output / relative).read_text())
+            self.assertEqual(json.loads((previous / relative).read_text()), payload)
+            self.assertEqual(current["lastPreviewBuild"], "old")
+            self.assertEqual(current["resolutions"]["monthly"], payload["resolutions"]["monthly"])
+            repaired = current["resolutions"]["annual"]["variables"]
+            self.assertEqual(repaired["P"]["unit"], "mm y-1")
+            self.assertEqual(repaired["VPD"]["unit"], "hPa")
+
     def test_monthly_parser_selects_fluxmet_mm_and_ignores_era5_and_other_resolutions(self):
         with TemporaryDirectory() as tmp:
             zip_path = write_zip(

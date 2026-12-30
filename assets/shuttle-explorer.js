@@ -2134,6 +2134,10 @@
   function uniqueAvailabilityFilterValues(rows) {
     var available = {};
     (rows || []).forEach(function (row) {
+      (row.surfacedProducts || []).forEach(function (product) {
+        available[processingLineageForProduct(product) === PROCESSING_LINEAGE_ONEFLUX
+          ? FILTER_LABEL_FLUXNET_PROCESSED : FILTER_LABEL_OTHER_PROCESSED] = true;
+      });
       availabilityFilterLabels(row).forEach(function (label) {
         available[label] = true;
       });
@@ -2530,7 +2534,70 @@
     return threshold <= DEFAULT_MINIMUM_YEARS_FILTER;
   }
 
-  function rowMatchesExplorerFilters(row, filters) {
+  // Each product has to satisfy the source, processing and time constraints
+  // together. The site-level union is only a summary of the matching products.
+  function matchesCoverage(product, range, mode, minimum) {
+    var intervals = productAvailableYearIntervals(product);
+    var threshold = normalizeMinimumYearsValue(minimum);
+    if (!intervals.length) {
+      return range.isDefault && mode === "overlap" && threshold === 1;
+    }
+    var total = 0;
+    var inside = 0;
+    intervals.forEach(function (interval) {
+      total += interval.end - interval.start + 1;
+      if (range.hasBounds) {
+        inside += Math.max(0, Math.min(interval.end, range.end) - Math.max(interval.start, range.start) + 1);
+      }
+    });
+    if (!range.hasBounds) {
+      return total >= threshold;
+    }
+    if (mode === "every") {
+      return inside === range.end - range.start + 1;
+    }
+    return inside > 0 && (mode === "within" ? inside : total) >= threshold;
+  }
+
+  function projectProducts(row, products) {
+    if (!products.length) {
+      return null;
+    }
+    if (products.length === row.surfacedProducts.length) {
+      return row;
+    }
+    var projected = Object.assign({}, row);
+    var primary = products.indexOf(row.primaryProcessedProduct) >= 0 ? row.primaryProcessedProduct : null;
+    if (!primary) {
+      // Never inherit the Shuttle link, citation or preview for a BASE-only result.
+      var first = products[0];
+      projected.primarySourceLabel = "";
+      projected.source_provenance_filter = "";
+      projected.source_origin = first.source_origin;
+      projected.source_label = first.source_label;
+      projected.source_reason = first.source_reason;
+      projected.data_hub = first.data_hub;
+      projected.product_family = first.productFamily;
+      projected.processing_lineage = first.processing_lineage;
+      projected.download_mode = first.download_mode;
+      projected.download_link = first.download_link;
+      projected.api_data_product = first.api_data_product;
+      projected.data_policy = first.data_policy;
+      projected.fluxnet_product_name = "";
+      projected.direct_download_url = "";
+      projected.file_name = "";
+      projected.product_id = "";
+      projected.product_citation = "";
+      projected.is_icos = false;
+      projected.publish_years = first.exactYears.slice();
+    }
+    return applySurfacedProductsToRow(projected, primary,
+      products.indexOf(row.ameriFluxBaseProduct) >= 0 ? row.ameriFluxBaseProduct : null,
+      products, classifySurfacedProducts(products),
+      products.indexOf(row.ameriFluxBaseLegacyProduct) >= 0 ? row.ameriFluxBaseLegacyProduct : null);
+  }
+
+  function filterExplorerRow(row, filters) {
     var opts = filters || {};
     var search = String(opts.search || "").trim().toLowerCase();
     var selectedNetwork = opts.selectedNetworks != null ? opts.selectedNetworks : opts.selectedNetwork;
@@ -2542,41 +2609,51 @@
     var yearRange = opts.yearRange || { start: opts.yearRangeStart, end: opts.yearRangeEnd };
     var yearRangeBounds = opts.yearRangeBounds;
 
-    if (search && String(row && row.search_text || "").indexOf(search) === -1) {
-      return false;
+    if (!row || (search && String(row && row.search_text || "").indexOf(search) === -1)) {
+      return null;
     }
     if (!filterSelectionMatches(selectedNetwork, function (network) {
       return !!row && row.network_tokens.indexOf(network) !== -1;
     })) {
-      return false;
-    }
-    if (!filterSelectionMatches(selectedSource, function (source) {
-      return sourceFilterTags(row).indexOf(source) !== -1;
-    })) {
-      return false;
-    }
-    if (!filterSelectionMatches(selectedAvailability, function (availability) {
-      return availabilityFilterMatches(row, availability);
-    })) {
-      return false;
+      return null;
     }
     if (!filterSelectionMatches(selectedCountry, function (country) {
       return String(row && row.country || "") === country;
     })) {
-      return false;
+      return null;
     }
     if (!filterSelectionMatches(selectedVegetation, function (vegetation) {
       return String(row && row.vegetation_type || "") === vegetation;
     })) {
-      return false;
+      return null;
     }
-    if (!minimumYearsFilterMatches(row, minimumYears)) {
-      return false;
+    var range = normalizeYearRangeFilter(yearRange, yearRangeBounds);
+    var mode = opts.coverageMode || "overlap";
+    if (!row.surfacedProducts || !row.surfacedProducts.length) {
+      // Request-only and pre-merge rows have no surfaced product objects.
+      return filterSelectionMatches(selectedSource, function (source) {
+        return sourceFilterTags(row).indexOf(source) !== -1;
+      }) && filterSelectionMatches(selectedAvailability, function (value) {
+        return availabilityFilterMatches(row, value);
+      }) && matchesCoverage(row, range, mode, minimumYears) ? row : null;
     }
-    if (!yearRangeFilterMatches(row, yearRange, yearRangeBounds)) {
-      return false;
-    }
-    return true;
+    var matches = row.surfacedProducts.filter(function (product) {
+      var tags = product === row.primaryProcessedProduct ? sourceFilterTags(row) : sourceFilterTags(product);
+      return filterSelectionMatches(selectedSource, function (source) {
+        return tags.indexOf(source) !== -1;
+      }) && filterSelectionMatches(selectedAvailability, function (value) {
+        if (value === FILTER_LABEL_FLUXNET_AND_OTHER) {
+          return availabilityFilterMatches(row, value);
+        }
+        var oneFlux = processingLineageForProduct(product) === PROCESSING_LINEAGE_ONEFLUX;
+        return value === (oneFlux ? FILTER_LABEL_FLUXNET_PROCESSED : FILTER_LABEL_OTHER_PROCESSED);
+      }) && matchesCoverage(product, range, mode, minimumYears);
+    });
+    return projectProducts(row, matches);
+  }
+
+  function rowMatchesExplorerFilters(row, filters) {
+    return !!filterExplorerRow(row, filters);
   }
 
   function uniqueVegetationFilterValues(rows) {
@@ -5013,6 +5090,10 @@
       }
       if (Array.isArray(enriched.surfacedProducts)) {
         enriched.surfacedProducts = enriched.surfacedProducts.map(function (product) {
+          // Keep the named references and the list pointing at the same products.
+          if (product === row.primaryProcessedProduct) { return enriched.primaryProcessedProduct; }
+          if (product === row.ameriFluxBaseProduct) { return enriched.ameriFluxBaseProduct; }
+          if (product === row.ameriFluxBaseLegacyProduct) { return enriched.ameriFluxBaseLegacyProduct; }
           return enrichSurfacedProductSiteName(product, siteName);
         });
       }
@@ -6088,6 +6169,10 @@
     var selected = selectedKeys && typeof selectedKeys === "object" ? selectedKeys : {};
     return (Array.isArray(rows) ? rows : []).filter(function (row) {
       return !!(row && selected[row._selection_key]);
+    }).map(function (row) {
+      // Preserve the products chosen at selection time, even after a filter reset.
+      var choice = selected[row._selection_key];
+      return choice === true ? row : choice;
     });
   }
 
@@ -6141,16 +6226,22 @@
     if (!actionProducts.length) {
       return [site];
     }
+    function asPolicyRow(product) {
+      // BASE has its own metadata. Missing fields must not fall back to another product's DOI.
+      if (product.api_data_product === AMERIFLUX_BASE_PRODUCT) {
+        return Object.assign({}, product, {
+          site_name: product.site_name || site.site_name,
+          site_id: product.site_id || site.site_id
+        });
+      }
+      return Object.assign({}, site, product);
+    }
     if (sourceOrigin === SHUTTLE_SOURCE_ORIGIN) {
       return [site].concat(actionProducts.filter(function (product) {
         return String(product && (product.downloadMode || product.download_mode) || "").trim() === "ameriflux_api";
-      }).map(function (product) {
-        return Object.assign({}, site, product);
-      }));
+      }).map(asPolicyRow));
     }
-    return actionProducts.map(function (product) {
-      return Object.assign({}, site, product);
-    });
+    return actionProducts.map(asPolicyRow);
   }
 
   function isFluxnetProcessedPolicyProduct(product) {
@@ -6765,9 +6856,9 @@
       : (error && error.message ? String(error.message) : "Preview data could not be loaded.");
   }
 
-  function previewVariableDefinition(variableKey, siteMeta) {
+  function previewVariableDefinition(variableKey, siteMeta, resolution) {
     return DataPreview && DataPreview.variableDefinition
-      ? DataPreview.variableDefinition(variableKey, siteMeta)
+      ? DataPreview.variableDefinition(variableKey, siteMeta, resolution)
       : {
         key: String(variableKey || ""),
         label: String(variableKey || ""),
@@ -6925,6 +7016,26 @@
     });
   }
 
+  function previewReleaseWarning(row, manifest) {
+    var product = manifest && manifest.product;
+    if (!product || !row) {
+      return "";
+    }
+    var current = row.primaryProcessedProduct || row;
+    var oldEnd = parseIntOrNull(product.lastYear);
+    var newEnd = parseIntOrNull(current.lastYear || current.last_year);
+    if (oldEnd && newEnd && oldEnd < newEnd) {
+      return "Preview ends in " + oldEnd + ". The linked product extends to " + newEnd + ".";
+    }
+    if ((product.id && row.product_id && product.id !== row.product_id) ||
+        (product.name && row.fluxnet_product_name && product.name !== row.fluxnet_product_name) ||
+        (oldEnd && newEnd && oldEnd !== newEnd) ||
+        (product.firstYear && current.first_year && Number(product.firstYear) !== Number(current.first_year))) {
+      return "This preview was built from a different release than the linked product.";
+    }
+    return "";
+  }
+
   function buildPreviewOfficialProductHtml(row) {
     var links = [];
     var downloadLink = String(row && row.download_link || "").trim();
@@ -6948,7 +7059,8 @@
 
   function buildPreviewChartSvg(seriesResult) {
     var records = seriesResult && Array.isArray(seriesResult.records) ? seriesResult.records : [];
-    var variableMeta = seriesResult && seriesResult.variableMeta ? seriesResult.variableMeta : previewVariableDefinition(seriesResult && seriesResult.variable);
+    var variableMeta = previewVariableDefinition(seriesResult && seriesResult.variable,
+      seriesResult && seriesResult.variableMeta, seriesResult && seriesResult.resolution);
     var width = 720;
     var height = 340;
     var margin = { top: 32, right: 24, bottom: 70, left: 82 };
@@ -6985,8 +7097,8 @@
       return "<div class=\"shuttle-explorer__preview-empty\">No numeric values are available for this variable in the selected preview file.</div>";
     }
 
-    xMin = Math.min.apply(null, valid.map(function (point) { return point.time; }));
-    xMax = Math.max.apply(null, valid.map(function (point) { return point.time; }));
+    xMin = Math.min.apply(null, points.map(function (point) { return point.time; }));
+    xMax = Math.max.apply(null, points.map(function (point) { return point.time; }));
     yMin = Math.min(0, Math.min.apply(null, valid.map(function (point) { return point.value; })));
     yMax = Math.max(0, Math.max.apply(null, valid.map(function (point) { return point.value; })));
     if (xMin === xMax) {
@@ -7289,8 +7401,16 @@
         trackLabel: "vegetation_type"
       }),
       "  <div class=\"shuttle-explorer__field shuttle-explorer__field--full shuttle-explorer__years-row\">",
+      "    <div class=\"shuttle-explorer__years-control shuttle-explorer__coverage-mode\">",
+      "      <label for=\"shuttle-coverage-mode\">Product coverage</label>",
+      "      <select id=\"shuttle-coverage-mode\" data-role=\"coverage-mode\">",
+      "        <option value=\"overlap\">Any overlap · minimum across full record</option>",
+      "        <option value=\"within\">Minimum years within selected period</option>",
+      "        <option value=\"every\">Every year in selected period</option>",
+      "      </select>",
+      "    </div>",
       "    <div class=\"shuttle-explorer__years-control shuttle-explorer__years-control--minimum\">",
-      "      <label for=\"shuttle-minimum-years\">Min length: <span class=\"shuttle-explorer__range-value\" data-role=\"minimum-years-value\">1</span>+</label>",
+      "      <label for=\"shuttle-minimum-years\">Min length: <span class=\"shuttle-explorer__range-value\" data-role=\"minimum-years-value\">1+</span></label>",
       "      <input id=\"shuttle-minimum-years\" class=\"shuttle-explorer__range-input\" type=\"range\" min=\"1\" max=\"1\" step=\"1\" value=\"1\" data-role=\"minimum-years-filter\" />",
       "    </div>",
       "    <div class=\"shuttle-explorer__years-control shuttle-explorer__years-control--range\">",
@@ -7621,6 +7741,7 @@
       selectedCountries: [],
       selectedVegetations: [],
       minimumYears: DEFAULT_MINIMUM_YEARS_FILTER,
+      coverageMode: "overlap",
       maxAvailableYears: DEFAULT_MINIMUM_YEARS_FILTER,
       yearRangeStart: null,
       yearRangeEnd: null,
@@ -7689,6 +7810,7 @@
       availabilityFilter: bySelector(this.root, "[data-role='availability-filter']"),
       countryFilter: bySelector(this.root, "[data-role='country-filter']"),
       vegetationFilter: bySelector(this.root, "[data-role='vegetation-filter']"),
+      coverageMode: bySelector(this.root, "[data-role='coverage-mode']"),
       minimumYearsFilter: bySelector(this.root, "[data-role='minimum-years-filter']"),
       minimumYearsValue: bySelector(this.root, "[data-role='minimum-years-value']"),
       minimumYearsRange: bySelector(this.root, "[data-role='minimum-years-range']"),
@@ -8459,6 +8581,11 @@
       b.previewNotice.textContent = manifestNotice.indexOf("This is a lightweight visualization preview") === 0
         ? PREVIEW_NOTICE_TEXT
         : (manifestNotice || PREVIEW_NOTICE_TEXT);
+      var releaseWarning = previewReleaseWarning(row, siteManifest);
+      if (releaseWarning) {
+        b.previewNotice.textContent = releaseWarning + " " + b.previewNotice.textContent;
+      }
+      b.previewNotice.classList.toggle("is-stale", !!releaseWarning);
     }
     this.renderPreviewControls();
 
@@ -8469,8 +8596,12 @@
       statusText = "Loading " + (this.state.previewResolution || "preview") + " " + (this.state.previewVariable || "variable") + " data...";
       statusClass = "is-loading";
     } else if (this.state.previewMode === "ready") {
-      statusText = "Showing " + this.state.previewResolution + " " + this.state.previewVariable + " preview (" +
-        ((this.state.previewSeriesResult && this.state.previewSeriesResult.records || []).length) + " records).";
+      var records = this.state.previewSeriesResult && this.state.previewSeriesResult.records || [];
+      var populated = records.filter(function (point) { return point.value != null; }).length;
+      statusText = this.state.previewResolution + " " + this.state.previewVariable + " · " +
+        populated + " of " + records.length + " " +
+        ({ monthly: "months", weekly: "weeks", daily: "days", annual: "years" }[this.state.previewResolution] || "records") +
+        " with values. Values may be gap-filled.";
       statusClass = "is-ok";
     } else if (this.state.previewMode === "error") {
       statusText = this.state.previewErrorMessage || "Preview data could not be loaded.";
@@ -8528,6 +8659,16 @@
           return;
         }
         self.closeMultiSelects();
+      });
+    }
+
+    if (b.coverageMode) {
+      b.coverageMode.addEventListener("change", function () {
+        self.state.coverageMode = b.coverageMode.value;
+        self.state.page = 1;
+        self.syncMinimumYearsFilterControl();
+        self.updateDerivedState();
+        self.render();
       });
     }
 
@@ -8898,7 +9039,8 @@
         if (!key) {
           return;
         }
-        self.state.selectedKeys[key] = !!target.checked;
+        var selectedRow = self.state.filteredRows.find(function (row) { return row._selection_key === key; });
+        self.state.selectedKeys[key] = target.checked && selectedRow;
         self.render();
       });
 
@@ -8972,13 +9114,14 @@
     this.state.maxAvailableYears = maximum;
     this.state.minimumYears = currentValue;
     if (this.bindings.minimumYearsFilter) {
+      this.bindings.minimumYearsFilter.disabled = this.state.coverageMode === "every";
       this.bindings.minimumYearsFilter.min = String(DEFAULT_MINIMUM_YEARS_FILTER);
       this.bindings.minimumYearsFilter.max = String(maximum);
       this.bindings.minimumYearsFilter.step = "1";
       this.bindings.minimumYearsFilter.value = String(currentValue);
     }
     if (this.bindings.minimumYearsValue) {
-      this.bindings.minimumYearsValue.textContent = String(currentValue);
+      this.bindings.minimumYearsValue.textContent = this.state.coverageMode === "every" ? "all" : String(currentValue) + "+";
     }
     if (this.bindings.minimumYearsRange) {
       this.bindings.minimumYearsRange.textContent = DEFAULT_MINIMUM_YEARS_FILTER + " … " + maximum;
@@ -9172,6 +9315,10 @@
     this.state.selectedCountries = [];
     this.state.selectedVegetations = [];
     this.state.minimumYears = DEFAULT_MINIMUM_YEARS_FILTER;
+    this.state.coverageMode = "overlap";
+    if (this.bindings.coverageMode) {
+      this.bindings.coverageMode.value = "overlap";
+    }
     this.state.yearRangeStart = null;
     this.state.yearRangeEnd = null;
     this.state.sortKey = "data_hub";
@@ -9192,9 +9339,7 @@
 
   Explorer.prototype.getSelectedRows = function () {
     var selectedKeys = this.state.selectedKeys || {};
-    return this.state.rows.filter(function (row) {
-      return !!selectedKeys[row._selection_key];
-    });
+    return getSelectedSitesForPolicyTools(this.state.rows, selectedKeys);
   };
 
   Explorer.prototype.getSelectedSitesForPolicyTools = function () {
@@ -9218,7 +9363,7 @@
       if (!row || !row._selection_key) {
         return;
       }
-      self.state.selectedKeys[row._selection_key] = !!checked;
+      self.state.selectedKeys[row._selection_key] = checked && row;
     });
     this.render();
   };
@@ -10650,6 +10795,9 @@
       this.state.downloadWarning,
       selectionSummary.hasAmeriFluxLegacy ? AMERIFLUX_LEGACY_SELECTION_WARNING : ""
     );
+    if (selectionSummary.requestOnlyCount || selectionSummary.manualLandingPageCount) {
+      bulkWarning = combineWarnings(bulkWarning, this.buildManualLandingPageWarning(selectedRows));
+    }
     var wasHidden;
 
     if (!b.bulkPanel) {
@@ -10668,7 +10816,10 @@
     }
 
     if (b.selectionCount) {
-      b.selectionCount.textContent = formatSelectedSiteCount(selectedCount);
+      var visible = new Set(this.state.filteredRows.map(function (row) { return row._selection_key; }));
+      var hidden = selectedRows.filter(function (row) { return !visible.has(row._selection_key); }).length;
+      b.selectionCount.textContent = formatSelectedSiteCount(selectedCount) +
+        (hidden ? " (" + hidden + " outside current results)" : "");
     }
     if (b.bulkWarning) {
       b.bulkWarning.textContent = bulkWarning;
@@ -10920,6 +11071,9 @@
         filterSelectionHasValues(this.state.selectedVegetation)) {
       return false;
     }
+    if (this.state.coverageMode !== "overlap") {
+      return false;
+    }
     if ((parseIntOrNull(this.state.minimumYears) || DEFAULT_MINIMUM_YEARS_FILTER) !== DEFAULT_MINIMUM_YEARS_FILTER) {
       return false;
     }
@@ -10958,8 +11112,9 @@
     };
     var yearRangeBounds = this.state.yearRangeBounds;
 
-    this.state.filteredRows = this.state.rows.filter(function (row) {
-      return rowMatchesExplorerFilters(row, {
+    this.state.filteredRows = this.state.rows.map(function (row) {
+      return filterExplorerRow(row, {
+        coverageMode: self.state.coverageMode,
         search: search,
         selectedNetworks: selectedNetworks,
         selectedSources: selectedSources,
@@ -10970,7 +11125,7 @@
         yearRange: yearRange,
         yearRangeBounds: yearRangeBounds
       });
-    }).slice().sort(function (a, b) {
+    }).filter(Boolean).sort(function (a, b) {
       return compareRows(a, b, self.state.sortKey, self.state.sortDir);
     });
 
@@ -11022,6 +11177,17 @@
           " aria-label=\"Select " + escapeHtml(row.site_id) + "\" /></td>",
         cellsHtml
       ].join("");
+      var saved = selectedKeys[row._selection_key];
+      if (saved && saved !== true && saved.surfacedProducts && row.surfacedProducts &&
+          (saved.surfacedProducts.length !== row.surfacedProducts.length ||
+           saved.surfacedProducts.some(function (product) { return row.surfacedProducts.indexOf(product) < 0; }))) {
+        var note = document.createElement("div");
+        note.className = "shuttle-explorer__selection-note";
+        note.textContent = "Selected " + saved.surfacedProducts.map(function (product) {
+          return surfacedProductDisplayName(product, false);
+        }).join(" + ") + ". Reselect to update.";
+        tr.firstElementChild.appendChild(note);
+      }
       this.registerLinkedTableRow(row, tr);
 
       var downloadTd = document.createElement("td");
@@ -11228,7 +11394,8 @@
   Explorer.prototype.applyLoadedSnapshotState = function (snapshot) {
     this.state.rows = Array.isArray(snapshot && snapshot.rows)
       ? snapshot.rows.map(function (row) {
-        return finalizeRowComputedState(Object.assign({}, row));
+        // Merging has already normalized these rows and calculated product coverage.
+        return row.surfacedProducts ? Object.assign({}, row) : finalizeRowComputedState(Object.assign({}, row));
       })
       : [];
     this.pruneSelection();
@@ -11693,6 +11860,7 @@
     buildDownloadAllSelectedFileBundle: buildDownloadAllSelectedFileBundle,
     buildTableClipboardText: buildTableClipboardText,
     buildPreviewChartSvg: buildPreviewChartSvg,
+    previewReleaseWarning: previewReleaseWarning,
     formatPreviewBuildDate: formatPreviewBuildDate,
     compareRows: compareRows,
     getSortColumns: function () {
@@ -11711,6 +11879,8 @@
     normalizeFilterSelection: normalizeFilterSelection,
     filterSelectionLabel: filterSelectionLabel,
 	    rowMatchesExplorerFilters: rowMatchesExplorerFilters,
+    filterExplorerRow: filterExplorerRow,
+    Explorer: Explorer,
     uniqueVegetationFilterValues: uniqueVegetationFilterValues,
     buildVegetationFilterOptions: buildVegetationFilterOptions,
     summarizeApiOnlyRowCoordinateCoverage: summarizeApiOnlyRowCoordinateCoverage,
