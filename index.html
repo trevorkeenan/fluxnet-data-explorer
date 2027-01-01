@@ -54,6 +54,7 @@
 		<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 		<script type="text/javascript" src="assets/data-preview.js" defer></script>
 		<script type="text/javascript" src="assets/variable-coverage.js" defer></script>
+		<script type="text/javascript" src="assets/saved-views.js" defer></script>
 		<script type="text/javascript" src="assets/shuttle-explorer.js" defer></script>
 		
 		<!-- User defined styles -->
@@ -70,6 +71,7 @@
   function gtag(){dataLayer.push(arguments);}
   gtag('js', new Date());
   gtag('config', 'G-DXJ7N8LZEX', {
+    page_location: window.location.origin + window.location.pathname,
     page_path: '/fluxnet-data-explorer/'
   });
 </script>

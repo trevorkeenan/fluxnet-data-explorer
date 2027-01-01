@@ -7,6 +7,7 @@
 <div id="fixture"></div>
 <script src="../assets/data-preview.js"></script>
 <script src="../assets/variable-coverage.js"></script>
+<script src="../assets/saved-views.js"></script>
 <script src="../assets/shuttle-explorer.js"></script>
 <script>
 'use strict';
@@ -106,6 +107,62 @@ document.addEventListener('DOMContentLoaded', async () => {
   explorer.downloadTextFile = (name, text) => { exported = text; };
   find('.vc-csv').click();
   check(exported.includes('2020,329,366,89.8907,known,,false,90'), 'Incorrect coverage CSV');
+  // Keep the fixture's named saves isolated from any real browser library.
+  const records = new Map();
+  Object.defineProperty(window, 'localStorage', { configurable: true, value: {
+    getItem: key => records.get(key), setItem: (key, value) => records.set(key, value)
+  } });
+  const view = key => document.querySelector('.fv-' + key);
+  const share = window.FluxnetViews;
+  await explorer.savedViews.start();
+  let link;
+  explorer.copyPlainText = (text, ok) => { link = new URL(text); ok(); };
+  b.theadRow.querySelector('[data-sort-key="site_id"]').click();
+  b.countryFilter.querySelector('[data-role="multi-option"]').click();
+  b.selectFiltered.click();
+  view('link').click();
+  check(!share.decode(link.hash).pick.length, 'Search accidentally included selection');
+  view('picks').click();
+  check(share.decode(link.hash).pick[0].sites[0] === 'US-Tst', 'Selection missing from link');
+  view('toggle').click();
+  view('name').value = 'Shared test';
+  view('save').click();
+  check(view('list').value === 'Shared test', 'Local save failed');
+  b.reset.click();
+  explorer.clearAllSelection();
+  view('load').click();
+  await Promise.resolve();
+  await Promise.resolve();
+  check(!find('.vc-filter').checked && find('.vc-min').value === '90', 'Inspection settings lost');
+  check(b.countryFilter.querySelector('[data-role="multi-option"]').checked && explorer.state.sortKey === 'site_id',
+    'Catalog filter or sort order lost');
+  check(explorer.getSelectedCount() === 1 && explorer.state.filteredRows.length === 1, 'Saved selection lost');
+  find('.vc-filter').click();
+  view('export').click();
+  const saved = JSON.parse(exported);
+  check(saved.filter === '1' && saved.variable[0] === variables[0], 'Exported wrong coverage settings');
+  window.confirm = () => false;
+  view('delete').click();
+  check(!view('load').disabled, 'Cancelled deletion lost the save');
+  window.confirm = () => true;
+  view('delete').click();
+  check(view('load').disabled, 'Delete failed');
+  const original = location.href.split('#')[0];
+  history.replaceState(null, '', original + share.encode(saved));
+  b.reset.click();
+  await explorer.savedViews.start();
+  check(explorer.state.filteredRows.length === 0 && explorer.getSelectedCount() === 1, 'Link lost active coverage or hidden selection');
+  history.replaceState(null, '', original + '#fx=1&variable=BAD');
+  await explorer.savedViews.start();
+  check(view('message').textContent.includes('Could not open') && explorer.state.filteredRows.length === 0, 'Bad view changed results');
+  history.replaceState(null, '', original);
+  Object.defineProperty(window, 'localStorage', { get() { throw new Error('Storage blocked'); } });
+  view('name').value = 'Unavailable';
+  view('save').click();
+  check(view('message').textContent.includes('storage'), 'Storage failure not explained');
+  explorer.copyPlainText = (text, ok, fail) => fail();
+  view('link').click();
+  check(!view('url').hidden && view('url').value.includes('#fx=1'), 'Missing manual copy fallback');
   b.reset.click();
   check(!find('.vc-choices input').checked && !explorer.variableCoverage.filter, 'Variable reset failed');
   if (result.dataset.result !== 'failed') {

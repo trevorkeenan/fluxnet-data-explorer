@@ -124,7 +124,7 @@
     const enabled = get(".vc-filter");
     const grid = get(".vc-grid");
     const detail = get(".vc-detail");
-    let index, loading = false, page = 0, records = [], indices = [], previousRows;
+    let index, pending, page = 0, records = [], indices = [], previousRows;
     let filter = null;
     const pageSize = 10;
 
@@ -139,31 +139,53 @@
       get("strong").textContent = "";
     }
 
-    function update() {
+    function update(notify = true) {
       indices = Array.from(choices.querySelectorAll("input:checked"), el => +el.value);
       filter = indices.length && enabled.checked ? { index, indices, threshold: +minimum.value, any: match.value === "any" } : null;
       get("strong").textContent = filter ?
         "Filtering · " + (filter.any ? "any of " : "all ") + indices.length + " selected · " +
         (filter.threshold ? "≥" + filter.threshold + "%" : "any numeric day") : "";
       page = 0;
-      options.changed();
+      if (notify) options.changed();
     }
 
-    async function load() {
-      if (index || loading) return;
-      loading = true;
+    function snapshot() {
+      return {
+        variable: indices.map(i => variables[i]), threshold: minimum.value,
+        match: match.value, filter: enabled.checked ? "1" : "0", heatmap: panel.open ? "1" : "0"
+      };
+    }
+
+    function restore(view) {
+      choices.querySelectorAll("input").forEach(input => {
+        input.checked = view.variable.includes(variables[+input.value]);
+      });
+      minimum.value = view.threshold;
+      match.value = view.match;
+      enabled.checked = view.filter === "1";
+      panel.open = view.heatmap === "1";
+      update(false);
+    }
+
+    function load() {
+      if (index) return Promise.resolve(true);
+      if (!pending) pending = fetchIndex().finally(() => { pending = null; });
+      return pending;
+    }
+
+    async function fetchIndex() {
       get(".vc-retry").hidden = true;
       get(".vc-status").textContent = "Loading daily availability…";
       try {
-        const response = await fetch(options.url, { cache: "no-cache" });
+        const response = await fetch(options.url, {
+          cache: "no-cache", signal: window.AbortSignal?.timeout?.(30000)
+        });
         if (!response.ok) throw Error("Unavailable");
         index = validate(await response.json(), variables);
       } catch {
         get(".vc-status").textContent = "Daily coverage is unavailable. The catalog and its other filters still work.";
         get(".vc-retry").hidden = false;
-        return;
-      } finally {
-        loading = false;
+        return false;
       }
       get(".vc-status").textContent = index.synthetic ? "Synthetic example counts for local testing only." : "";
       choices.innerHTML = variables.map((key, i) =>
@@ -171,6 +193,7 @@
       ).join("");
       get(".vc-ready").hidden = false;
       options.refresh();
+      return true;
     }
 
     function render(rows, range) {
@@ -270,14 +293,14 @@
       if (panel.open) index ? options.refresh() : load();
     });
     get(".vc-retry").onclick = load;
-    panel.addEventListener("change", update);
+    panel.addEventListener("change", () => update());
     get(".vc-clear").onclick = () => { reset(); options.changed(); };
     get(".vc-prev").onclick = () => { page--; draw(); };
     get(".vc-next").onclick = () => { page++; draw(); };
     get(".vc-csv").onclick = () => options.download(csv(
       records, displayedVariables(), variables, +minimum.value, options.csvEscape
     ), index.synthetic);
-    return { render, reset, load, get filter() { return filter; } };
+    return { render, reset, load, snapshot, restore, get filter() { return filter; } };
   }
 
   return { validate, release, qualifyingYears, cell, csv, mount };

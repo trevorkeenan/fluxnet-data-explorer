@@ -16,6 +16,14 @@ Use the hosted application without installing software. The Explorer is a discov
 
 **Select all (all sites)** includes sites outside your current filters. Table and site-CSV exports contain metadata, not the underlying flux observations.
 
+## Share searches and save selections
+
+- **Copy search link** captures the current search text, filters, year range, minimum length, sort order, known-site overlay and daily availability settings. This includes the selected variable names, threshold, all/any choice, whether filtering is enabled and whether the heatmap is open. The default full year range follows the catalog as it grows.
+- **Copy link with … selected** also includes the checked products, even for sites outside the current results. Anyone with the link can read the search and those choices. The Explorer encodes them after `#fx=1` in the URL. It excludes the saved name, AmeriFlux account fields and download URLs. Use the copy buttons again after editing a search.
+- **Saved searches & selections** stores a named search with its checked products in this browser on this site. Reuse a name to replace it after confirmation. Browser data removal can erase saves. **Export current view** creates a JSON backup you can share or open on another device using **Open file**. Prefer files for long links that messaging apps may truncate.
+
+Opening a search, save or file replaces the current filters and selection. Save any work you want to keep first. Searches run against the current catalog and preview index, so matches and file versions can change. Selected products are matched by site, provider, product type, policy and access method. Missing or ambiguous matches are reported and skipped. A missing filter option or unavailable required coverage index stops restoration so you can retry. Use the official product identifiers and versions for reproducible analysis.
+
 ## Choose a time period
 
 **Product coverage** applies the source, processing level and time requirements to each product separately. A longer BASE record cannot extend a FLUXNET record. For example, to find FLUXNET products spanning 2015 through 2024, select **FLUXNET processed**, set the year sliders, and choose **Every year in selected period**.

@@ -6073,3 +6073,85 @@ test('Daily coverage rejects unexpected variable order, bad calendar counts and 
   entry.years[2019] = [365, 0, 0];
   assert.throws(() => daily.validate(index, index.variables));
 });
+
+const views = require('../assets/saved-views.js');
+
+function viewFixture() {
+  const { row, opts } = dailyFixture();
+  const projected = hooks.filterExplorerRow(row, opts);
+  const explorer = {
+    state: {
+      minimumYears: 2, yearRangeBounds: { start: 1995, end: 2025, hasBounds: true },
+      yearRangeStart: 2019, yearRangeEnd: 2021, coverageMode: 'within',
+      selectedNetworks: ['AMF', 'LTER'], selectedAvailabilities: ['FLUXNET processed'],
+      selectedSources: ['Shuttle'], selectedCountries: ['United States'], selectedVegetations: ['DBF'],
+      sortKey: 'site_id', sortDir: 'desc', knownSiteOverlayEnabled: false,
+      ameriFluxBulkUserEmailInput: 'secret@example.org', ameriFluxBulkUserIdInput: 'private-user'
+    },
+    bindings: { search: { value: 'São + Birch & #1' } },
+    variableCoverage: { snapshot: () => ({ variable: ['P', 'LE'], threshold: '90', match: 'any', filter: '0', heatmap: '1' }) },
+    getSelectedRows: () => [projected]
+  };
+  const view = views.capture(explorer, true);
+  const config = { maximum: 31, bounds: explorer.state.yearRangeBounds, sortKeys: ['site_id', 'data_hub'],
+    options: Object.fromEntries(['network', 'level', 'source', 'country', 'veg', 'variable'].map(k => [k, new Set(view[k])])) };
+  return { explorer, row, view, config };
+}
+
+test('Shared searches round trip Unicode, filters, coverage inspection and optional product choices', () => {
+  const { explorer, view, config } = viewFixture();
+  const link = views.encode(view);
+  assert.deepEqual(views.validate(views.decode(link), config), view);
+  assert.doesNotMatch(decodeURIComponent(link), /private-user|secret@|https:|product.zip/);
+  const search = views.capture(explorer, false);
+  assert.deepEqual(search.pick, []);
+  assert.deepEqual(views.decode(views.encode(search)), search);
+  explorer.state.yearRangeStart = 1995;
+  explorer.state.yearRangeEnd = 2025;
+  assert.equal(views.capture(explorer, false).from, '');
+  assert.equal(views.validate(views.decode('#fx=1'), config).mode, 'overlap');
+});
+
+test('Selections bind only to requested products and current links, even outside the current filter', () => {
+  const { row, view } = viewFixture();
+  const { row: latest } = dailyFixture();
+  latest._selection_key = 'new-release';
+  latest.primaryProcessedProduct.download_link = 'https://example.org/new.zip';
+  const apply = (rows, pick) => views.resolveSelection(rows, pick, hooks.projectProducts);
+  const restored = apply([latest], view.pick);
+  assert.deepEqual(restored.missing, []);
+  assert.deepEqual(restored.selected['new-release'].surfacedProducts, [latest.primaryProcessedProduct]);
+  const both = views.groupSelection([row]);
+  const base = hooks.projectProducts(latest, [latest.ameriFluxBaseProduct]);
+  const partial = apply([base], both);
+  assert.equal(partial.missing.length, 1);
+  assert.deepEqual(partial.selected['new-release'].surfacedProducts, [latest.ameriFluxBaseProduct]);
+  assert.equal(apply([base], view.pick).selected['new-release'], undefined);
+  assert.equal(apply([row, latest], view.pick).missing.length, 1);
+  latest.ameriFluxBaseProduct.data_policy = 'Legacy';
+  assert.equal(apply([latest], both).missing.length, 1);
+  const request = { site_id: 'US-Req', _selection_key: 'req', source_origin: 'efd', download_mode: 'request_page' };
+  assert.equal(apply([request], views.groupSelection([request])).selected.req, request);
+});
+
+test('Bad versions, stale options, malformed links and unsafe fields are rejected before restore', () => {
+  const { view, config } = viewFixture();
+  for (const hash of ['#fx=9', '#fx=1&fx=2', '#fx=1&mode=bad', '#fx=1&q=%zz', '#fx=1&pick={',
+    '#fx=1&min=0', '#fx=1&sort=not_a_column', '#fx=1&from=2030&to=2020', '#fx=1&from=1990&to=2005',
+    '#fx=1&variable=OLD', '#fx=1&source=unknown', '#fx=1&threshold=1', '#fx=1&__proto__=1']) {
+    assert.throws(() => views.validate(views.decode(hash), config), undefined, hash);
+  }
+  assert.throws(() => views.validate({ ...view, pick: [{ sites: ['US-Tst'], products: [{}] }] }, config));
+  assert.throws(() => views.validate({ ...view, download_link: 'untrusted' }, config));
+});
+
+
+test('Selection links compact common sites and preserve identifiers with special characters', () => {
+  const { view, config } = viewFixture();
+  view.pick[0].sites = Array.from({ length: 112 }, (_, n) => 'US-' + String(n).padStart(3, '0'));
+  const hash = views.encode(view);
+  assert.ok(hash.length < 1600);
+  assert.deepEqual(views.validate(views.decode(hash), config), view);
+  view.pick[0].sites.push('site.X', 'a&b/1');
+  assert.deepEqual(views.validate(views.decode(views.encode(view)), config), view);
+});

@@ -9,6 +9,10 @@
     ? window.FluxnetCoverage
     : (typeof require === "function" ? require("./variable-coverage.js") : null);
 
+  var SavedViews = (typeof window !== "undefined" && window.FluxnetViews)
+    ? window.FluxnetViews
+    : (typeof require === "function" ? require("./saved-views.js") : null);
+
   var DEFAULT_JSON_URL = "assets/shuttle_snapshot.json";
   var DEFAULT_CSV_URL = "assets/shuttle_snapshot.csv";
   var DEFAULT_ICOS_DIRECT_JSON_URL = "assets/icos_direct_fluxnet.json";
@@ -7433,6 +7437,7 @@
       "      </div>",
       "    </div>",
       "  </div>",
+      SavedViews ? '<section class="fv-panel shuttle-explorer__field--full" aria-label="Share and save"></section>' : "",
       VariableCoverage && DataPreview ? '<details class="vc-panel shuttle-explorer__field--full"></details>' : "",
       "</div>",
       "<section class=\"shuttle-explorer__map-panel shuttle-explorer__hidden\" data-role=\"map-panel\" aria-labelledby=\"shuttle-map-heading\">",
@@ -7823,6 +7828,14 @@
         download: function (csv, synthetic) {
           this.downloadTextFile(synthetic ? "synthetic_daily_coverage.csv" : "fluxnet_daily_coverage.csv", csv, "text/csv;charset=utf-8");
         }.bind(this)
+      });
+    }
+    var views = bySelector(root, ".fv-panel");
+    if (views) {
+      this.savedViews = SavedViews.mount(views, this, {
+        sortKeys: SORT_COLUMNS.map(function (column) { return column.key; }),
+        variables: DataPreview && VariableCoverage ? DataPreview.VARIABLE_ORDER : [],
+        project: projectProducts
       });
     }
     this.syncAmeriFluxBulkIdentityInputs();
@@ -9872,7 +9885,7 @@
     ta.focus();
     ta.select();
     try {
-      document.execCommand("copy");
+      if (!document.execCommand("copy")) throw Error("Clipboard unavailable");
       if (typeof onSuccess === "function") {
         onSuccess();
       }
@@ -11383,6 +11396,7 @@
   };
 
   Explorer.prototype.render = function () {
+    if (this.savedViews) this.savedViews.render();
     this.renderVariableCoverage();
     var b = this.bindings;
     var hasData = this.state.mode === "ready" && this.state.rows.length > 0;
@@ -11605,6 +11619,7 @@
     var localResultsBundle = null;
 
     this.setMode("loading", "Loading snapshot…", "is-loading");
+    if (this.savedViews) this.savedViews.begin();
     this.loadKnownSiteMapOverlay();
     if (hadCache) {
       this.applyLoadedSnapshotState({
@@ -11772,6 +11787,10 @@
         self.state.rows = [];
         self.state.filteredRows = [];
         self.render();
+      })
+      .then(function () {
+        // Resolve shared choices only after all sources finish, including cache fallback.
+        if (self.savedViews) return self.savedViews.start();
       });
   };
 
@@ -11924,6 +11943,7 @@
     filterSelectionLabel: filterSelectionLabel,
 	    rowMatchesExplorerFilters: rowMatchesExplorerFilters,
     filterExplorerRow: filterExplorerRow,
+    projectProducts: projectProducts,
     Explorer: Explorer,
     uniqueVegetationFilterValues: uniqueVegetationFilterValues,
     buildVegetationFilterOptions: buildVegetationFilterOptions,
