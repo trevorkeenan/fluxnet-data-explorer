@@ -41,13 +41,17 @@ python3 scripts/build-shuttle-preview.py \
 
 When the plan records `existingPreviewDir`, the builder prefills the output from the previous complete tree, then replaces rebuilt sites and global metadata. It writes `manifest.json`, `build-index.json`, and `refresh-report.json`.
 
-Validate the complete result:
+Generate the daily index from the complete staged tree, including unchanged sites. Each site's columns and annual count arrays follow the global variable order. A null column means unknown. The index contains release IDs and filenames, excluding provider access URLs. Its timestamps come from the individual previews so unchanged releases produce stable output. The local two-site synthetic coverage fixture is for browser development only.
+
+Validate both the full tree and the index before upload:
 
 ```bash
+python3 scripts/preview_coverage.py --preview-dir /tmp/fluxnet-preview-refresh/v1
 python3 scripts/validate-preview-artifacts.py \
   --preview-dir /tmp/fluxnet-preview-refresh/v1 \
   --plan /tmp/preview-refresh-plan.json \
   --summary-out /tmp/preview-validation-summary.json
+python3 scripts/preview_coverage.py --preview-dir /tmp/fluxnet-preview-refresh/v1 --check
 ```
 
 Review the plan, validation summary, refresh report, and build index. Check rebuilt site counts, failed sites, retained previous previews, missing resolutions, and validation errors. Do not promote output that is incomplete or unexpectedly different.
@@ -63,13 +67,13 @@ The [Update FLUXNET Preview Artifacts](../.github/workflows/update-preview-artif
 1. Copy the current production collection from R2.
 2. Plan against `assets/shuttle_snapshot.json`.
 3. Stop when the rebuild count exceeds `max_rebuild_sites`.
-4. Build a complete output tree.
-5. Validate that tree.
+4. Build a complete output tree and generate `coverage.json` from the daily files.
+5. Validate the tree and recompute the index to check the staged file.
 6. Upload diagnostic files as a workflow artifact.
 7. Publish time series, site manifests, and indexes in that order when publication is enabled.
-8. Check the uploaded JSON files against the local build and compare both public indexes byte for byte.
+8. Check the uploaded JSON files against the local build and compare the public manifest, build index and coverage index byte for byte.
 
-**Weekly publication** runs every Tuesday at 10:37 UTC. A scheduled run automatically publishes when 1–25 sites require rebuilding and every preceding step succeeds. A zero-change run validates the existing collection and skips the upload. Plans above 25 stop before the build and leave R2 untouched.
+**Weekly publication** runs every Tuesday at 10:37 UTC. A scheduled run automatically publishes after all checks pass if 1–25 sites require rebuilding or the coverage index is new or changed. With zero rebuilds and an identical coverage index the upload is skipped. Plans above 25 stop before the build and leave R2 untouched.
 
 Validation requires the planned products and resolutions, an exact match between planned and completed rebuilds, and zero failures or retained older releases. Diagnostics are collected even when a check fails. A failed transfer or public verification also fails the job. In that case inspect R2 before retrying because transfers are incremental.
 

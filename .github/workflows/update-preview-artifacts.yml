@@ -75,6 +75,7 @@ jobs:
           secret_access_key = ${R2_SECRET_ACCESS_KEY}
           endpoint = https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
           acl = private
+          no_check_bucket = true
           EOF
           chmod 600 "${RCLONE_CONFIG_PATH}"
 
@@ -133,6 +134,16 @@ jobs:
             --sites-from-plan "${PREVIEW_PLAN}" \
             --force
 
+      - name: Index daily coverage across new and unchanged previews
+        id: coverage
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 scripts/preview_coverage.py --preview-dir "$PREVIEW_OUTPUT_DIR"
+          if ! cmp -s "$EXISTING_PREVIEW_DIR/coverage.json" "$PREVIEW_OUTPUT_DIR/coverage.json"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Validate refreshed preview output
         id: validation
         timeout-minutes: 10
@@ -142,6 +153,7 @@ jobs:
             --preview-dir "${PREVIEW_OUTPUT_DIR}" \
             --plan "${PREVIEW_PLAN}" \
             --summary-out "${PREVIEW_VALIDATION_SUMMARY}"
+          python3 scripts/preview_coverage.py --preview-dir "$PREVIEW_OUTPUT_DIR" --check
 
       - name: Report preview validation
         if: always() && steps.validation.outcome != 'skipped'
@@ -175,7 +187,7 @@ jobs:
       - name: Publish validated previews to R2
         if: >-
           success() && steps.validation.outcome == 'success' &&
-          ((github.event_name == 'schedule' && steps.guard.outputs.rebuild_count > 0) ||
+          ((github.event_name == 'schedule' && (steps.guard.outputs.rebuild_count > 0 || steps.coverage.outputs.changed == 'true')) ||
            (github.event_name == 'workflow_dispatch' && inputs.upload_to_r2 == 'true'))
         timeout-minutes: 60
         env:
@@ -183,12 +195,12 @@ jobs:
         run: |
           set -euo pipefail
           # Publish the data before the manifests that advertise it.
-          for pattern in '/sites/*/{monthly,weekly,daily,annual}.json' '/sites/*/manifest.json' '/{build-index,refresh-report}.json' '/manifest.json'; do
+          for pattern in '/sites/*/{monthly,weekly,daily,annual}.json' '/sites/*/manifest.json' '/{build-index,refresh-report,coverage}.json' '/manifest.json'; do
             rclone copy "$PREVIEW_OUTPUT_DIR" "$R2_DESTINATION" \
               --include "$pattern" --checksum --transfers 16 --checkers 32 --stats 1m
           done
           rclone check "$PREVIEW_OUTPUT_DIR" "$R2_DESTINATION" --include '*.json' --one-way --checkers 32
-          for file in manifest.json build-index.json; do
+          for file in manifest.json build-index.json coverage.json; do
             curl --fail --silent --show-error --location --retry 3 --max-time 60 \
               "https://fluxnet-preview.keenangroup.info/v1/$file" | cmp - "$PREVIEW_OUTPUT_DIR/$file"
           done

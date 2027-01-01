@@ -5,6 +5,10 @@
     ? window.FluxnetDataPreview
     : (typeof require === "function" ? require("./data-preview.js") : null);
 
+  var VariableCoverage = (typeof window !== "undefined" && window.FluxnetCoverage)
+    ? window.FluxnetCoverage
+    : (typeof require === "function" ? require("./variable-coverage.js") : null);
+
   var DEFAULT_JSON_URL = "assets/shuttle_snapshot.json";
   var DEFAULT_CSV_URL = "assets/shuttle_snapshot.csv";
   var DEFAULT_ICOS_DIRECT_JSON_URL = "assets/icos_direct_fluxnet.json";
@@ -2629,13 +2633,21 @@
     }
     var range = normalizeYearRangeFilter(yearRange, yearRangeBounds);
     var mode = opts.coverageMode || "overlap";
+    function matchesYears(product) {
+      var filter = opts.variableFilter;
+      if (!filter) return matchesCoverage(product, range, mode, minimumYears);
+      var entry = VariableCoverage.release(filter.index, row, product);
+      var years = VariableCoverage.qualifyingYears(entry, productAvailableYearIntervals(product), filter);
+      // Keep original download, citation and full coverage metadata intact.
+      return years.length > 0 && matchesCoverage({ exactYears: years }, range, mode, minimumYears);
+    }
     if (!row.surfacedProducts || !row.surfacedProducts.length) {
       // Request-only and pre-merge rows have no surfaced product objects.
       return filterSelectionMatches(selectedSource, function (source) {
         return sourceFilterTags(row).indexOf(source) !== -1;
       }) && filterSelectionMatches(selectedAvailability, function (value) {
         return availabilityFilterMatches(row, value);
-      }) && matchesCoverage(row, range, mode, minimumYears) ? row : null;
+      }) && matchesYears(row) ? row : null;
     }
     var matches = row.surfacedProducts.filter(function (product) {
       var tags = product === row.primaryProcessedProduct ? sourceFilterTags(row) : sourceFilterTags(product);
@@ -2647,7 +2659,7 @@
         }
         var oneFlux = processingLineageForProduct(product) === PROCESSING_LINEAGE_ONEFLUX;
         return value === (oneFlux ? FILTER_LABEL_FLUXNET_PROCESSED : FILTER_LABEL_OTHER_PROCESSED);
-      }) && matchesCoverage(product, range, mode, minimumYears);
+      }) && matchesYears(product);
     });
     return projectProducts(row, matches);
   }
@@ -7421,6 +7433,7 @@
       "      </div>",
       "    </div>",
       "  </div>",
+      VariableCoverage && DataPreview ? '<details class="vc-panel shuttle-explorer__field--full"></details>' : "",
       "</div>",
       "<section class=\"shuttle-explorer__map-panel shuttle-explorer__hidden\" data-role=\"map-panel\" aria-labelledby=\"shuttle-map-heading\">",
       "  <div class=\"shuttle-explorer__map-header\">",
@@ -7792,6 +7805,26 @@
 
     createLayout(root);
     this.bindings = this.getBindings();
+    var panel = bySelector(root, ".vc-panel");
+    if (panel) {
+      this.variableCoverage = VariableCoverage.mount(panel, {
+        url: this.previewBaseUrl + "/coverage.json",
+        variables: DataPreview.VARIABLE_ORDER,
+        description: function (key) { return DataPreview.variableDefinition(key).description; },
+        intervals: productAvailableYearIntervals,
+        escapeHtml: escapeHtml,
+        csvEscape: csvEscape,
+        changed: function () {
+          this.state.page = 1;
+          this.updateDerivedState();
+          this.render();
+        }.bind(this),
+        refresh: this.renderVariableCoverage.bind(this),
+        download: function (csv, synthetic) {
+          this.downloadTextFile(synthetic ? "synthetic_daily_coverage.csv" : "fluxnet_daily_coverage.csv", csv, "text/csv;charset=utf-8");
+        }.bind(this)
+      });
+    }
     this.syncAmeriFluxBulkIdentityInputs();
     this.bindEvents();
     this.renderTableHeader();
@@ -9299,6 +9332,7 @@
   };
 
   Explorer.prototype.resetFilters = function () {
+    if (this.variableCoverage) this.variableCoverage.reset();
     if (this._searchDebounceTimer) {
       window.clearTimeout(this._searchDebounceTimer);
       this._searchDebounceTimer = null;
@@ -11071,7 +11105,7 @@
         filterSelectionHasValues(this.state.selectedVegetation)) {
       return false;
     }
-    if (this.state.coverageMode !== "overlap") {
+    if (this.state.coverageMode !== "overlap" || (this.variableCoverage && this.variableCoverage.filter)) {
       return false;
     }
     if ((parseIntOrNull(this.state.minimumYears) || DEFAULT_MINIMUM_YEARS_FILTER) !== DEFAULT_MINIMUM_YEARS_FILTER) {
@@ -11115,6 +11149,7 @@
     this.state.filteredRows = this.state.rows.map(function (row) {
       return filterExplorerRow(row, {
         coverageMode: self.state.coverageMode,
+        variableFilter: self.variableCoverage && self.variableCoverage.filter,
         search: search,
         selectedNetworks: selectedNetworks,
         selectedSources: selectedSources,
@@ -11339,7 +11374,16 @@
     this.setMode("ready", msg, "is-ok");
   };
 
+  Explorer.prototype.renderVariableCoverage = function () {
+    if (this.variableCoverage) {
+      this.variableCoverage.render(this.state.filteredRows, normalizeYearRangeFilter({
+        start: this.state.yearRangeStart, end: this.state.yearRangeEnd
+      }, this.state.yearRangeBounds));
+    }
+  };
+
   Explorer.prototype.render = function () {
+    this.renderVariableCoverage();
     var b = this.bindings;
     var hasData = this.state.mode === "ready" && this.state.rows.length > 0;
     var hasMatches = hasData && this.state.filteredRows.length > 0;

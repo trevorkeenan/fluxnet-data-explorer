@@ -5997,3 +5997,79 @@ test('Legacy preview units and axis range are corrected without changing values 
   assert.match(svg, />2019</);
   assert.match(svg, />2021</);
 });
+
+const daily = require('../assets/variable-coverage.js');
+
+function dailyFixture() {
+  const raw = hooks.normalizeRows([{ site_id: 'US-Tst', data_hub: 'AmeriFlux',
+    download_link: 'https://example.org/product.zip', first_year: 2019, last_year: 2022,
+    product_id: 'doi', fluxnet_product_name: 'release' }]).rows;
+  const [row] = hooks.mergeCatalogRows(raw, [], [], [], [], [makeAvailabilitySite('US-Tst',
+    [2019, 2020, 2021, 2022, 2023])], [], []).rows;
+  const entry = {
+    product: { name: 'release', id: 'doi', firstYear: '2019', lastYear: '2022' },
+    columns: ['P_F', 'LE_F_MDS', null], builtAt: '2026-01-01',
+    years: { 2019: [329, 0, null], 2020: [329, 366, null], 2022: [365, 365, null] }
+  };
+  const index = daily.validate({ schemaVersion: 1, variables: ['P', 'LE', 'H'],
+    sites: { 'US-Tst': entry } }, ['P', 'LE', 'H']);
+  const variableFilter = { index, indices: [0], threshold: 90, any: false };
+  const opts = { variableFilter, yearRangeBounds: { start: 2019, end: 2023 },
+    yearRange: { start: 2019, end: 2020 }, coverageMode: 'within', minimumYears: 1 };
+  return { row, entry, opts, variableFilter };
+}
+
+test('Daily coverage applies full-calendar thresholds per year, respecting gaps and product scope', () => {
+  const { row, opts, variableFilter } = dailyFixture();
+  const matches = overrides => hooks.filterExplorerRow(row, { ...opts, ...overrides });
+  assert.equal(row.surfacedProducts.length, 2);
+  const projected = matches();
+  assert.equal(projected.surfacedProducts.length, 1);
+  assert.equal(projected.last_year, 2022);
+  assert.equal(matches({ minimumYears: 2 }), null); // 329/365 qualifies, 329/366 does not
+  assert.ok(matches({ minimumYears: 2, coverageMode: 'overlap' }));
+  assert.equal(matches({ yearRange: { start: 2023, end: 2023 } }), null);
+  variableFilter.indices = [0, 1];
+  assert.equal(matches(), null); // no shared qualifying year
+  variableFilter.any = true;
+  assert.ok(matches({ coverageMode: 'every' }));
+  assert.equal(matches({ coverageMode: 'every', yearRange: { start: 2019, end: 2022 } }), null);
+  variableFilter.threshold = 100;
+  assert.equal(matches({ coverageMode: 'every' }), null);
+  variableFilter.threshold = 0;
+  variableFilter.indices = [1];
+  assert.equal(matches({ yearRange: { start: 2019, end: 2019 } }), null);
+  variableFilter.indices = [2];
+  assert.equal(matches(), null);
+  assert.equal(matches({ variableFilter: null }).surfacedProducts.length, 2);
+});
+
+test('Missing release, stale release and non-Shuttle products cannot borrow daily values', () => {
+  const { row, entry, opts, variableFilter } = dailyFixture();
+  assert.equal(daily.release(variableFilter.index, row, row.ameriFluxBaseProduct), null);
+  entry.product.name = 'old';
+  assert.equal(hooks.filterExplorerRow(row, opts), null);
+  delete variableFilter.index.sites['US-Tst'];
+  assert.equal(hooks.filterExplorerRow(row, opts), null);
+});
+
+test('Coverage CSV preserves zeros, gaps, source columns and unknown status', () => {
+  const { row, entry } = dailyFixture();
+  const record = { row, entry, product: row.primaryProcessedProduct, years: [2019, 2020, 2021] };
+  const data = daily.csv([record], [1], ['P', 'LE'], 90, x => x ?? '').trim().split('\r\n');
+  assert.equal(data.length, 4);
+  assert.match(data[1], /LE_F_MDS,2019,0,365,0.0000,known,,false,90/);
+  assert.match(data[2], /LE_F_MDS,2020,366,366,100.0000,known,,true,90/);
+  assert.match(data[3], /2021,,365,,unknown,no daily records,,90/);
+  assert.equal(daily.cell(record, 2, 2020).status, 'no source column');
+  assert.equal(daily.cell(record, 1, 2023).status, 'outside product');
+});
+
+test('Daily coverage rejects unexpected variable order, bad calendar counts and unknowns recorded as zero', () => {
+  const { entry, variableFilter: { index } } = dailyFixture();
+  assert.throws(() => daily.validate(index, ['LE', 'P', 'H']));
+  entry.years[2019][0] = 366;
+  assert.throws(() => daily.validate(index, index.variables));
+  entry.years[2019] = [365, 0, 0];
+  assert.throws(() => daily.validate(index, index.variables));
+});

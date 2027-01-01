@@ -6,6 +6,7 @@
 <output id="result">Running</output>
 <div id="fixture"></div>
 <script src="../assets/data-preview.js"></script>
+<script src="../assets/variable-coverage.js"></script>
 <script src="../assets/shuttle-explorer.js"></script>
 <script>
 'use strict';
@@ -22,7 +23,12 @@ window.addEventListener('error', event => {
   result.textContent = event.message;
 });
 
-document.addEventListener('DOMContentLoaded', () => {
+window.addEventListener('unhandledrejection', event => {
+  result.dataset.result = 'failed';
+  result.textContent = event.reason.message;
+});
+
+document.addEventListener('DOMContentLoaded', async () => {
   // Exercise the real controls and script generator without provider requests.
   const hooks = window.ShuttleExplorerTestHooks;
   hooks.Explorer.prototype.loadPreviewAvailability = () => {};
@@ -72,6 +78,36 @@ document.addEventListener('DOMContentLoaded', () => {
   check(b.previewNotice.textContent.includes('ends in 2024'), 'Missing release warning');
   check(b.previewStatus.textContent.includes('1 of 2 months'), 'Wrong value count');
   check(b.previewChart.textContent.includes('hPa'), 'Incorrect VPD axis');
+  const panel = document.querySelector('.vc-panel');
+  const find = selector => panel.querySelector(selector);
+  const variables = window.FluxnetDataPreview.VARIABLE_ORDER;
+  const raw = hooks.normalizeRows([{ site_id: 'US-Tst', data_hub: 'AmeriFlux', first_year: 2019,
+    last_year: 2020, product_id: 'test', fluxnet_product_name: 'release', download_link: 'https://example.org/test.zip' }]).rows;
+  explorer.applyLoadedSnapshotState(hooks.mergeCatalogRows(raw, [], [], [], [], [], [], []));
+  panel.open = true;
+  window.fetch = async () => ({ ok: false });
+  await explorer.variableCoverage.load();
+  check(!find('.vc-retry').hidden && explorer.state.filteredRows.length === 1, 'Coverage failure hid catalog');
+  window.fetch = async () => ({ ok: true, json: async () => ({ schemaVersion: 1, variables,
+    sites: { 'US-Tst': { builtAt: '2026-01-01', columns: variables,
+      product: { id: 'test', name: 'release', firstYear: 2019, lastYear: 2020 },
+      years: { 2019: variables.map(() => 0), 2020: variables.map(() => 329) } } } }) });
+  await explorer.variableCoverage.load();
+  check(find('button.vc-low').textContent === '0%', 'Zero was lost');
+  find('button.vc-low').focus();
+  find('button.vc-low').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  check(find('.vc-detail').textContent.includes('329/366'), 'Missing leap-year detail');
+  find('.vc-choices input').click();
+  change(find('.vc-min'), '90');
+  check(explorer.state.filteredRows.length === 0, 'Threshold did not update results');
+  find('.vc-filter').click();
+  check(explorer.state.filteredRows.length === 1, 'Inspection mode did not restore products');
+  let exported;
+  explorer.downloadTextFile = (name, text) => { exported = text; };
+  find('.vc-csv').click();
+  check(exported.includes('2020,329,366,89.8907,known,,false,90'), 'Incorrect coverage CSV');
+  b.reset.click();
+  check(!find('.vc-choices input').checked && !explorer.variableCoverage.filter, 'Variable reset failed');
   if (result.dataset.result !== 'failed') {
     result.dataset.result = 'passed';
     result.textContent = 'Browser regression checks passed';

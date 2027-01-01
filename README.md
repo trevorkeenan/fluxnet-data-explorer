@@ -28,6 +28,16 @@ The table shows the full coverage of matching products and counts each year once
 
 Selections keep the matching products for downloads and citations even after a filter reset. Reselect a site to use its new matches. **Select all (all sites)** includes all displayed product types across the full catalog.
 
+## Find products by daily variable availability
+
+Open **Variable availability** below the year controls. Choose one or more variables and a minimum percentage. For example, select **GPP_NT_VUT_REF**, **LE** and **P**, set **≥ 90%** and **All in the same year**, then choose **Minimum years within selected period**, 2010–2020 and 8 years. Each qualifying year must meet the threshold separately for each variable. **Any** allows different variables to qualify in different years. The variables need not have values on the same dates. **Any numeric day** requires at least one value.
+
+Availability counts days with a numeric value, including zero and gap-filled estimates, divided by 365 or 366. The denominator includes missing dates and partial years. Percentages use unrounded counts for filtering. This measure cannot establish observation quality or the percentage of directly measured fluxes. Use the official product and its quality flags for that purpose.
+
+- Only matching Shuttle releases with daily preview information can pass a variable filter. Other sources, different releases, missing source columns and years without daily records are **unknown**. A known column with no numeric values in a year containing daily records is **0%**.
+- Turn off **Filter results** to inspect gaps without restricting the map or table. Point to a cell, tap it, or use the arrow keys to see counts and source columns. With no variables selected the heatmap shows GPP_NT_VUT_REF and the catalog remains unfiltered by variable.
+- **Export coverage CSV** includes all pages of dated products in the current results, one row per displayed variable and published year in the selected period, including years below threshold. It includes the product, source column, preview date, counts, percentage, threshold result and reasons for unknowns. The selection checkboxes in the download table do not limit this export.
+
 ## Data sources and coverage
 
 The Explorer combines committed metadata snapshots with live AmeriFlux and FLUXNET2015 availability queries. Source and network labels can overlap; they are not counts of independent datasets.
