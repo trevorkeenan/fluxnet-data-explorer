@@ -566,7 +566,10 @@
     }
     return Promise.resolve()
       .then(function () {
-        return fetchImpl(url, { headers: { Accept: "application/json" } });
+        return fetchImpl(url, {
+          headers: { Accept: "application/json" },
+          signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(60000) : undefined
+        });
       })
       .then(function (response) {
         if (!response || !response.ok) {
@@ -677,11 +680,15 @@
       cacheKey = normalizeSiteId(siteId) + "|" + resolvedResolution + "|" + dataPath;
       siteMeta = spec.variables && spec.variables[resolvedVariable] ? spec.variables[resolvedVariable] : {};
       if (!self._seriesPromises[cacheKey]) {
-        self._seriesPromises[cacheKey] = self._fetchJson(dataPath, "data_file_missing", "data_file_malformed")
+        // Keep recent comparison sets without retaining every daily file visited.
+        var cached = Object.keys(self._seriesPromises);
+        if (cached.length >= 12) delete self._seriesPromises[cached[0]];
+        var request = self._fetchJson(dataPath, "data_file_missing", "data_file_malformed")
           .catch(function (error) {
-            delete self._seriesPromises[cacheKey];
+            if (self._seriesPromises[cacheKey] === request) delete self._seriesPromises[cacheKey];
             throw error;
           });
+        self._seriesPromises[cacheKey] = request;
       }
       return self._seriesPromises[cacheKey].then(function (payload) {
         return {

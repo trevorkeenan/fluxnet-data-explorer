@@ -6155,3 +6155,115 @@ test('Selection links compact common sites and preserve identifiers with special
   view.pick[0].sites.push('site.X', 'a&b/1');
   assert.deepEqual(views.validate(views.decode(views.encode(view)), config), view);
 });
+
+const comparison = require('../assets/site-comparison.js');
+
+test('Comparisons respect selected and current products, including BASE-only projections', () => {
+  const { row } = dailyFixture();
+  const base = hooks.projectProducts(row, [row.ameriFluxBaseProduct]);
+  const flux = hooks.projectProducts(row, [row.primaryProcessedProduct]);
+  assert.deepEqual(comparison.candidates([base], [row]), []);
+  assert.deepEqual(comparison.candidates([row], [base]), []);
+  assert.deepEqual(comparison.candidates([row], []), []);
+  assert.deepEqual(comparison.candidates([flux, row], [row]), [row]);
+});
+
+test('Plot years intersect published intervals, chosen period, daily threshold and exact variable', () => {
+  const { row, variableFilter } = dailyFixture();
+  const years = (variable, filter, start = 2019) => Array.from(comparison.eligibleYears(
+    row, [{ start: 2019, end: 2020 }, { start: 2022, end: 2022 }], filter, variable, start, 2023));
+  const any = { ...variableFilter, indices: [0, 1], any: true };
+  assert.deepEqual(years('P', any), [2019, 2022]);
+  assert.deepEqual(years('LE', any), [2020, 2022]);
+  assert.deepEqual(years('P', { ...any, any: false }), [2022]);
+  assert.deepEqual(years('P', null, 2020), [2020, 2022]);
+  assert.deepEqual(years('H', any), []);
+  row.product_id = 'changed';
+  assert.deepEqual(years('P', any), []);
+});
+
+test('Seasonal averages use available months per site, including zeros and excluding nulls', () => {
+  const records = [{date: '2020-01', value: 0}, {date: '2021-01', value: -2},
+    {date: '2021-02', value: null}, {date: '2020-02', value: 3}, {date: '2022-01', value: 55}];
+  const years = new Set([2020, 2021]);
+  const points = comparison.pointsFor(records, years, 'seasonal');
+  assert.deepEqual(Array.from(points), [[0, {value: -1, count: 2}], [1, {value: 3, count: 1}]]);
+  assert.throws(() => comparison.pointsFor(records.concat(records), years, 'monthly'), /duplicate/);
+  assert.throws(() => comparison.pointsFor([{date:'2020-02-30', value:1}], years, 'daily'), /invalid/);
+  assert.equal(comparison.consecutive(Date.UTC(2020,11,23), Date.UTC(2021,0,1), 'weekly'), true);
+  assert.equal(comparison.consecutive(Date.UTC(2020,0,1), Date.UTC(2020,0,15), 'weekly'), false);
+});
+
+test('Comparison SVG uses a shared calendar, gaps, isolated values and escaped text', () => {
+  const years = new Set([2020]);
+  const lines = [
+    {id: '<a>', color: '#00766a', points: comparison.pointsFor([
+      {date:'2020-01',value:0}, {date:'2020-02',value:0}, {date:'2020-03',value:null},
+      {date:'2020-04',value:0}], years, 'monthly')},
+    {id:'B',color:'#395abd',points:comparison.pointsFor([{date:'2020-03',value:0}], years, 'monthly')}
+  ];
+  const g = comparison.geometry(lines, 'monthly', 800);
+  assert.equal(g.dates.length, 4);
+  assert.equal(comparison.closest(g.dates, g.x, g.x(Date.UTC(2020, 2, 1))), 2);
+  const svg = comparison.svg({lines, mode:'monthly', title:'LE', note:'Test'}, g, v=>v.replace('<','&lt;'));
+  assert.equal((svg.match(/<circle/g)||[]).length, 2);
+  assert.match(svg, /&lt;a>/);
+  assert.doesNotMatch(svg, /NaN|Infinity|<a>/);
+});
+
+test('Incompatible units and failed sites cannot corrupt a compatible comparison', async () => {
+  const { row } = dailyFixture();
+  const client = { loadSiteManifest: async () => ({siteId:row.site_id,product:{id:'stale'}}) };
+  await assert.rejects(comparison.fetchLine(client, row, new Set([2020]), 'LE', 'monthly'), /release/);
+  const results = ['kPa','hPa','hPa'].map(unit=>({status:'fulfilled',value:{unit}}));
+  results.push({status:'rejected',reason:Error('offline')});
+  const { lines, warnings } = comparison.groupResults(results, ['A','B','C','D'].map(site_id=>({site_id})));
+  assert.deepEqual(lines.map(l=>l.unit), ['hPa','hPa']);
+  assert.match(warnings.join(' '), /A .*incompatible.*D .*offline/);
+});
+
+test('Selection links carry comparison options, reject unselected lines and accept prior saves', () => {
+  const { explorer, config, view } = viewFixture();
+  const old = { ...view };
+  for (const key of ['compare','line','manual','measure','resolution']) delete old[key];
+  assert.equal(views.validate(old, config).compare,'0');
+  explorer.comparison = {snapshot:()=>({compare:'1', measure:'LE',resolution:'seasonal',manual:'1',line:['US-Tst']})};
+  const chart = views.capture(explorer, true);
+  assert.deepEqual(views.validate(views.decode(views.encode(chart)),config),chart);
+  assert.deepEqual(views.capture(explorer,false).line, []);
+  assert.throws(()=>views.validate({...chart, line:['other']},config));
+  assert.throws(()=>views.validate({...chart, resolution:'invalid'},config));
+});
+
+test('Preview file cache reuses variables and bounds retained site series', async () => {
+  let requests = 0;
+  const client = preview.createPreviewClient({ fetchImpl: async () => {
+    requests++;
+    return {ok:true,json: async()=>[{date:'2020-01-01',LE:1,H:2}]};
+  }});
+  client.loadSiteManifest = async id => ({_previewSiteManifestDir:id,
+    resolutions:{daily:{path:'daily.json',variables:{LE:{},H:{}}}}});
+  for (let i=0;i<15;i++) {
+    await client.loadSeries('site'+i, 'daily','LE');
+    await client.loadSeries('site'+i, 'daily','H');
+  }
+  assert.equal(requests,15);
+  assert.equal(Object.keys(client._seriesPromises).length,12);
+});
+
+test('Synthetic previews support the same 90% comparison as the coverage fixture', async () => {
+  const root = path.resolve(__dirname, '../fluxnet-preview/v1');
+  const index = JSON.parse(fs.readFileSync(path.join(root, 'coverage.json'), 'utf8'));
+  const client = preview.createPreviewClient({ baseUrl: root, fetchImpl: async file => ({
+    ok: true, json: async () => JSON.parse(fs.readFileSync(file, 'utf8'))
+  }) });
+  const filter = { index, indices: [0], any: false, threshold: 90 };
+  for (const [site_id, {product}] of Object.entries(index.sites)) {
+    const row = { site_id, source_origin: 'shuttle', product_id: product.id,
+      fluxnet_product_name: product.name, first_year: +product.firstYear, last_year: +product.lastYear };
+    const years = comparison.eligibleYears(row, [{start: 2015, end: 2023}], filter, index.variables[0], 2015, 2023);
+    const line = await comparison.fetchLine(client, row, years, index.variables[0], 'monthly');
+    assert.equal(line.synthetic, true);
+    assert.equal(line.points.size, 6);
+  }
+});

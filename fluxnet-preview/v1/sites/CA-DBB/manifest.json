@@ -3,12 +3,14 @@
   "siteId": "CA-DBB",
   "source": "FLUXNET Shuttle",
   "productLabel": "Synthetic local FLUXNET Shuttle preview fixture",
+  "product": {"id": "10.17190/AMF/1881565", "name": "AMF_CA-DBB_FLUXNET_2015-2024_v1.3_r1.zip", "firstYear": 2015, "lastYear": 2024},
   "dateRange": ["2015-01-01", "2024-12-31"],
   "lastPreviewBuild": "2026-06-23T00:00:00Z",
   "resolutions": {
     "monthly": {
       "path": "monthly.json",
       "variables": {
+        "GPP_NT_VUT_REF": { "label": "Synthetic GPP", "unit": "g C m-2 d-1" },
         "GPP": { "label": "Gross primary productivity", "unit": "g C m-2 d-1" },
         "NEE": { "label": "Net ecosystem exchange", "unit": "g C m-2 d-1" },
         "RECO": { "label": "Ecosystem respiration", "unit": "g C m-2 d-1" },

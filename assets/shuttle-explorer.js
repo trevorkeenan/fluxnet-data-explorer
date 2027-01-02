@@ -13,6 +13,10 @@
     ? window.FluxnetViews
     : (typeof require === "function" ? require("./saved-views.js") : null);
 
+  var Comparison = (typeof window !== "undefined" && window.FluxnetComparison)
+    ? window.FluxnetComparison
+    : (typeof require === "function" ? require("./site-comparison.js") : null);
+
   var DEFAULT_JSON_URL = "assets/shuttle_snapshot.json";
   var DEFAULT_CSV_URL = "assets/shuttle_snapshot.csv";
   var DEFAULT_ICOS_DIRECT_JSON_URL = "assets/icos_direct_fluxnet.json";
@@ -7468,6 +7472,7 @@
       "  <button type=\"button\" class=\"shuttle-explorer__btn shuttle-explorer__btn--small\" data-role=\"select-all-sites\">Select all (all sites)</button>",
       "  <button type=\"button\" class=\"shuttle-explorer__btn shuttle-explorer__btn--small\" data-role=\"clear-selection\">Clear selection</button>",
       "</div>",
+      Comparison && DataPreview ? '<details class="shuttle-explorer__bulk sc-panel" hidden></details>' : "",
       "<details class=\"shuttle-explorer__bulk shuttle-explorer__hidden\" data-role=\"bulk-panel\">",
       "  <summary class=\"shuttle-explorer__bulk-summary\">",
       "    <span class=\"shuttle-explorer__bulk-summary-label\">Bulk Download Tools</span>",
@@ -7828,6 +7833,12 @@
         download: function (csv, synthetic) {
           this.downloadTextFile(synthetic ? "synthetic_daily_coverage.csv" : "fluxnet_daily_coverage.csv", csv, "text/csv;charset=utf-8");
         }.bind(this)
+      });
+    }
+    var comparison = bySelector(root, ".sc-panel");
+    if (comparison) {
+      this.comparison = Comparison.mount(comparison, this, {
+        variables: DataPreview.VARIABLE_ORDER, intervals: productAvailableYearIntervals, escape: escapeHtml
       });
     }
     var views = bySelector(root, ".fv-panel");
@@ -11398,6 +11409,7 @@
   Explorer.prototype.render = function () {
     if (this.savedViews) this.savedViews.render();
     this.renderVariableCoverage();
+    if (this.comparison) this.comparison.refresh();
     var b = this.bindings;
     var hasData = this.state.mode === "ready" && this.state.rows.length > 0;
     var hasMatches = hasData && this.state.filteredRows.length > 0;

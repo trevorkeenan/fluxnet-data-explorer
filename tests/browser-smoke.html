@@ -8,6 +8,7 @@
 <script src="../assets/data-preview.js"></script>
 <script src="../assets/variable-coverage.js"></script>
 <script src="../assets/saved-views.js"></script>
+<script src="../assets/site-comparison.js"></script>
 <script src="../assets/shuttle-explorer.js"></script>
 <script>
 'use strict';
@@ -165,6 +166,53 @@ document.addEventListener('DOMContentLoaded', async () => {
   check(!view('url').hidden && view('url').value.includes('#fx=1'), 'Missing manual copy fallback');
   b.reset.click();
   check(!find('.vc-choices input').checked && !explorer.variableCoverage.filter, 'Variable reset failed');
+
+  // Compare two sites on the same dates. A delayed monthly response must
+  // never replace a newer seasonal plot or a cleared selection.
+  const pairs = hooks.normalizeRows(['US-One', 'US-Two'].map(site_id => ({
+    site_id, data_hub: 'AmeriFlux', first_year: 2019, last_year: 2020,
+    product_id: 'doi', fluxnet_product_name: 'release', download_link: 'https://example.org/' + site_id
+  }))).rows;
+  explorer.applyLoadedSnapshotState(hooks.mergeCatalogRows(pairs, [], [], [], [], [], [], []));
+  const chart = key => document.querySelector('.sc-' + key);
+  const plot = explorer.comparison;
+  const key = variables[0];
+  const data = id => ({
+    variableMeta: { unit: 'g C m-2 d-1' },
+    records: [{date:'2019-01', value:0}, {date:'2020-01', value:id === 'US-One' ? 4 : 8}]
+  });
+  let release;
+  const first = new Promise(resolve => { release = resolve; });
+  let delayed = true;
+  explorer.previewClient = {
+    loadSiteManifest: async siteId => ({siteId, product:{id:'doi',name:'release',firstYear:2019,lastYear:2020},
+      resolutions:{monthly:{variables:{[key]:{unit:'g C m-2 d-1'}}}}}),
+    loadSeries: async id => { if (delayed) await first; return data(id); }
+  };
+  b.selectFiltered.click();
+  chart('panel').open = true;
+  plot.refresh();
+  const earlier = plot.settled();
+  await Promise.resolve();
+  delayed = false;
+  change(chart('mode'), 'seasonal');
+  await plot.settled();
+  release();
+  await earlier;
+  check(chart('chart').textContent.includes('Mean seasonal cycle'), 'A slow request replaced the chart');
+  chart('slider').value = '0';
+  chart('slider').dispatchEvent(new Event('input'));
+  check(chart('values').textContent.includes('2 (n=2)') && chart('values').textContent.includes('4 (n=2)'), 'Wrong monthly means');
+  chart('export').click();
+  check(exported.includes('<svg') && exported.includes('US-One') && exported.includes('US-Two'), 'Missing comparison export');
+  chart('chips').querySelector('button').click();
+  check(chart('result').hidden && explorer.getSelectedCount() === 2, 'Removing a line changed bulk selection');
+  chart('auto').click();
+  await plot.settled();
+  check(!chart('result').hidden, 'Could not restore chart sites');
+  explorer.clearAllSelection();
+  check(chart('result').hidden && chart('export').disabled, 'Stale comparison after clearing selection');
+
   if (result.dataset.result !== 'failed') {
     result.dataset.result = 'passed';
     result.textContent = 'Browser regression checks passed';

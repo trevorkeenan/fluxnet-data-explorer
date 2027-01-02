@@ -303,5 +303,5 @@
     return { render, reset, load, snapshot, restore, get filter() { return filter; } };
   }
 
-  return { validate, release, qualifyingYears, cell, csv, mount };
+  return { validate, release, qualifyingYears, passes, cell, csv, mount };
 });

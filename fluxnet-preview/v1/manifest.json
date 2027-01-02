@@ -8,14 +8,14 @@
       "hasPreview": true,
       "siteManifestPath": "sites/US-Ha1/manifest.json",
       "resolutions": ["monthly"],
-      "variables": ["GPP", "NEE", "RECO", "LE", "H", "TA", "VPD", "SW_IN", "P"]
+      "variables": ["GPP_NT_VUT_REF", "GPP", "NEE", "RECO", "LE", "H", "TA", "VPD", "SW_IN", "P"]
     },
     "CA-DBB": {
       "siteId": "CA-DBB",
       "hasPreview": true,
       "siteManifestPath": "sites/CA-DBB/manifest.json",
       "resolutions": ["monthly"],
-      "variables": ["GPP", "NEE", "RECO", "LE", "H", "TA", "VPD", "SW_IN", "P"]
+      "variables": ["GPP_NT_VUT_REF", "GPP", "NEE", "RECO", "LE", "H", "TA", "VPD", "SW_IN", "P"]
     }
   }
 }

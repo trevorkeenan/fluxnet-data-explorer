@@ -3,12 +3,14 @@
   "siteId": "US-Ha1",
   "source": "FLUXNET Shuttle",
   "productLabel": "Synthetic local FLUXNET Shuttle preview fixture",
+  "product": {"id": "10.17190/AMF/1871137", "name": "AMF_US-Ha1_FLUXNET_1991-2025_v1.3_r1.zip", "firstYear": 1991, "lastYear": 2025},
   "dateRange": ["1991-01-01", "2025-12-31"],
   "lastPreviewBuild": "2026-06-23T00:00:00Z",
   "resolutions": {
     "monthly": {
       "path": "monthly.json",
       "variables": {
+        "GPP_NT_VUT_REF": { "label": "Synthetic GPP", "unit": "g C m-2 d-1" },
         "GPP": { "label": "Gross primary productivity", "unit": "g C m-2 d-1" },
         "NEE": { "label": "Net ecosystem exchange", "unit": "g C m-2 d-1" },
         "RECO": { "label": "Ecosystem respiration", "unit": "g C m-2 d-1" },

@@ -1813,3 +1813,40 @@
   .fv-panel .fv-toggle { margin-left: 0; }
   .fv-panel > .fv-bar button { flex: 1 1 100%; }
 }
+
+/* Shared-axis Shuttle preview plots */
+.sc-panel[hidden], .sc-panel [hidden] { display: none !important; }
+.sc-panel .shuttle-explorer__bulk-body { font-size: 13px; color: #33495e; line-height: 1.5; }
+.sc-controls, .sc-chips, .sc-values, .sc-scrub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.sc-chips { margin: 0; }
+.sc-panel select, .sc-panel button {
+  background: white;
+  color: #20394d;
+  font: inherit;
+  padding: 5px 8px;
+  max-width: 100%;
+  border: 1px solid #b7c7d6;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.sc-panel .sc-add { width: min(100%, 220px); }
+.sc-panel .sc-export { background: #145e59; color: white; border-color: #145e59; margin-left: auto; }
+.sc-panel :disabled { opacity: .55; cursor: default; }
+.sc-panel button:enabled:hover { border-color: #106b60; }
+.sc-status { color: #125e4f; font-weight: 600; }
+.sc-warnings { color: #91440d; overflow-wrap: anywhere; }
+.sc-chart { margin-top: 10px; border: 1px solid #dbe4eb; border-radius: 6px; overflow: hidden; cursor: crosshair; }
+.sc-chart svg { width: 100%; height: auto; display: block; }
+.sc-scrub input { flex: 1; min-width: 0; accent-color: #145e59; }
+.sc-values { background: #f3f7fa; border-radius: 6px; padding: 10px; font-variant-numeric: tabular-nums; }
+.sc-values span { padding-left: 6px; border-left: 4px solid; }
+.sc-note { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .sc-panel .sc-export { margin-left: 0; }
+}

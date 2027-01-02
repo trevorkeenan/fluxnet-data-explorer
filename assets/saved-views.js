@@ -14,9 +14,10 @@
   };
   const defaults = {
     q: "", from: "", to: "", min: "1", mode: "overlap", sort: "data_hub", dir: "asc",
-    overlay: "1", threshold: "0", match: "all", filter: "1", heatmap: "0"
+    overlay: "1", threshold: "0", match: "all", filter: "1", heatmap: "0",
+    compare: "0", measure: "", resolution: "monthly", manual: "0"
   };
-  const lists = [...Object.keys(multi), "variable", "pick"];
+  const lists = [...Object.keys(multi), "variable", "pick", "line"];
   const limit = 1000000;
 
   function requireValid(ok) {
@@ -96,6 +97,7 @@
       min: String(s.minimumYears), mode: s.coverageMode, sort: s.sortKey, dir: s.sortDir,
       overlay: s.knownSiteOverlayEnabled ? "1" : "0",
       variable: [], ...explorer.variableCoverage?.snapshot(),
+      line: [], ...(includeSelection ? explorer.comparison?.snapshot() : {}),
       pick: includeSelection ? groupSelection(explorer.getSelectedRows()) : []
     };
     if (!allYears && range.hasBounds) {
@@ -149,13 +151,17 @@
   }
 
   function validate(view, config) {
+    // Earlier version-one files predate comparison plots.
+    view = { compare: "0", measure: "", resolution: "monthly", manual: "0", line: [], ...view };
     requireValid(view && view.fx === "1" && typeof view.q === "string" && view.q.length <= 4096);
     requireValid(Object.keys(view).every(k => k === "fx" || lists.includes(k) || Object.hasOwn(defaults, k)));
     requireValid(["overlap", "within", "every"].includes(view.mode) &&
       config.sortKeys.includes(view.sort) && ["asc", "desc"].includes(view.dir) &&
       ["0", "50", "75", "90", "95", "100"].includes(view.threshold) &&
       ["all", "any"].includes(view.match) &&
-      [view.overlay, view.filter, view.heatmap].every(v => v === "0" || v === "1"));
+      ["annual", "monthly", "weekly", "daily", "seasonal"].includes(view.resolution) &&
+      (view.measure === "" || config.options.variable.has(view.measure)) &&
+      [view.overlay, view.filter, view.heatmap, view.compare, view.manual].every(v => v === "0" || v === "1"));
     requireValid(typeof view.min === "string" && /^[1-9]\d{0,3}$/.test(view.min));
     if (+view.min > config.maximum) throw Error("The minimum record length exceeds the current catalog.");
     if (view.from !== "" || view.to !== "") {
@@ -166,7 +172,7 @@
     }
     for (const key of lists) {
       requireValid(Array.isArray(view[key]));
-      if (key === "pick") continue;
+      if (key === "pick" || key === "line") continue;
       const allowed = config.options[key];
       for (const value of view[key]) {
         requireValid(typeof value === "string" && value.length <= 256);
@@ -179,6 +185,9 @@
         Array.isArray(group.sites) && group.sites.length > 0 &&
         group.sites.every(v => typeof v === "string" && v.length > 0 && v.length <= 128));
     }
+    const selected = new Set(view.pick.flatMap(group => group.sites));
+    requireValid(view.line.length <= 6 && view.line.every(id => selected.has(id)) &&
+      (view.manual === "1" || !view.line.length));
     return view;
   }
 
@@ -264,6 +273,7 @@
         s.page = 1;
         s.selectedKeys = selected;
         explorer.variableCoverage?.restore(view);
+        explorer.comparison?.restore(view);
         explorer.closeMultiSelects();
         explorer.syncMultiSelectFilterControls();
         explorer.syncMinimumYearsFilterControl();

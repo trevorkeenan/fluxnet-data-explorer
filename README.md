@@ -46,6 +46,17 @@ Availability counts days with a numeric value, including zero and gap-filled est
 - Turn off **Filter results** to inspect gaps without restricting the map or table. Point to a cell, tap it, or use the arrow keys to see counts and source columns. With no variables selected the heatmap shows GPP_NT_VUT_REF and the catalog remains unfiltered by variable.
 - **Export coverage CSV** includes all pages of dated products in the current results, one row per displayed variable and published year in the selected period, including years below threshold. It includes the product, source column, preview date, counts, percentage, threshold result and reasons for unknowns. The selection checkboxes in the download table do not limit this export.
 
+## Compare sites
+
+1. Check two or more sites in the table and open **Compare sites** below the map. The chart uses selected Shuttle products that also match your current filters. For selections larger than six matching sites, pick up to six from **Add a selected site**. Removing a line leaves the download and citation selections intact.
+2. Choose a variable and monthly, weekly, daily or annual previews. The chart uses the year sliders, aligns dates across sites and leaves gaps for missing values. Move over the plot or use the **Inspect** slider and arrow keys to read values. An em dash means there is no numeric value on that date.
+3. Choose **Mean seasonal cycle** to compare January through December. Each point averages available monthly values for that calendar month within each site's qualifying years. The readout shows how many years contributed. Sites can have different contributing periods.
+4. Use **Download SVG** for a vector figure. **Copy link with … selected**, named saves and view files preserve the comparison controls and chosen lines. Search-only links omit selections and plots. Older saves open with the comparison closed.
+
+With daily variable filtering active, the variable menu follows the chosen variables. A plotted year must meet both the filter and the displayed variable's threshold, including in **Any** mode. This screening applies to every plot resolution. Turn off **Filter results** for an unrestricted variable menu and all published years in range. A qualifying year can still contain missing or gap-filled values.
+
+Comparisons skip missing or stale releases and show the largest group of matching units, listing exclusions. Check the source columns and provider metadata before interpreting differences. Use official products for analysis.
+
 ## Data sources and coverage
 
 The Explorer combines committed metadata snapshots with live AmeriFlux and FLUXNET2015 availability queries. Source and network labels can overlap; they are not counts of independent datasets.
@@ -81,7 +92,7 @@ Year filters help select sites; they do not trim the contents of downloaded prov
 
 ## Previews, updates, and limitations
 
-Previews show one site and variable at a time, with monthly, weekly, daily, and annual resolutions where artifacts are available. Variables include carbon fluxes, energy fluxes, and meteorological observations; unavailable variables are disabled. Previews load precomputed subsets, not full archives. Download the official product for analysis, quality assessment, and citation.
+The individual preview drawer shows one site and variable at a time, with monthly, weekly, daily, and annual resolutions where artifacts are available. Variables include carbon fluxes, energy fluxes, and meteorological observations; unavailable variables are disabled. Previews load precomputed subsets, not full archives. Download the official product for analysis, quality assessment, and citation.
 
 Catalog snapshots are scheduled for daily refresh. The application also queries live availability, with cached or committed-data fallbacks when sources are unavailable. Coverage and access links can therefore change, and a successful catalog refresh does not guarantee that every upstream service or download is available.
 
