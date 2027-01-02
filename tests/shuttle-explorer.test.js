@@ -6312,3 +6312,59 @@ test('Zoom dates round-trip only with selections and must be valid ordered calen
     assert.throws(() => views.validate({...chart, ...invalid}, config));
   }
 });
+
+test('Comparison CSV exports aligned visible points at preview precision without filling gaps', () => {
+  const years = new Set([2020]);
+  const bounds = [Date.UTC(2020, 1, 28), Date.UTC(2020, 1, 29)];
+  const meta = {unit:'W m-2', source:'LE_F_MDS', productId:'10.1/test', builtAt:'2026-05-01'};
+  const lines = comparison.zoomLines([
+    {...meta, id:'US-One', points:comparison.pointsFor([
+      {date:'2020-02-27',value:99}, {date:'2020-02-28',value:0}, {date:'2020-02-29',value:null}
+    ], years, 'daily')},
+    {...meta, id:'US-Two', source:'LE', points:comparison.pointsFor([
+      {date:'2020-02-28',value:-1.23456789}, {date:'2020-02-29',value:2}, {date:'2020-03-01',value:3}
+    ], years, 'daily')}
+  ], bounds);
+  const model = {lines, mode:'daily', variable:'LE', periodStart:'2020-02-28', periodEnd:'2020-02-29'};
+  const {dates} = comparison.geometry(lines, model.mode, 800, bounds);
+  const csv = comparison.csv(model, dates, value => value);
+  assert.deepEqual(csv.trim().split('\r\n').slice(1), [
+    '2020-02-28,US-One,LE,daily,0,W m-2,LE_F_MDS,,2020-02-28,2020-02-29,10.1/test,2026-05-01,shuttle',
+    '2020-02-28,US-Two,LE,daily,-1.23456789,W m-2,LE,,2020-02-28,2020-02-29,10.1/test,2026-05-01,shuttle',
+    '2020-02-29,US-Two,LE,daily,2,W m-2,LE,,2020-02-28,2020-02-29,10.1/test,2026-05-01,shuttle'
+  ]);
+});
+
+test('Comparison CSV matches weekly and annual date labels and identifies synthetic previews', () => {
+  for (const [mode, label] of [['weekly','2021-01-01'], ['annual','2021']]) {
+    const date = Date.UTC(2021,0,1);
+    const lines = [{id:'US-Tst', points:new Map([[date,{value:-7}]]), unit:'mm', source:'=P', synthetic:true}];
+    const model = {lines, mode, variable:'P', periodStart:label, periodEnd:label};
+    const data = comparison.csv(model, [date], value => value ?? '').trim().split('\r\n')[1];
+    assert.equal(data, [label,'US-Tst','P',mode,-7,'mm',"'=P",'',label,label,'','','synthetic'].join(','));
+  }
+});
+
+test('Panning keeps the inclusive span over leap days and stops at the plotted limits', () => {
+  const dates = ['2020-02-26','2020-03-04'].map(Date.parse);
+  const range = ['2020-02-28','2020-03-01'].map(Date.parse);
+  const pan = comparison.panWindow(range, 'daily', dates);
+  assert.deepEqual(pan.shift(1), ['2020-02-29','2020-03-02'].map(Date.parse));
+  assert.deepEqual(pan.shift(-50), ['2020-02-26','2020-02-28'].map(Date.parse));
+  assert.deepEqual(pan.shift(50), ['2020-03-02','2020-03-04'].map(Date.parse));
+  assert.equal(comparison.panWindow(pan.shift(-50), 'daily', dates).earlier, false);
+  assert.equal(comparison.panWindow(pan.shift(50), 'daily', dates).later, false);
+  assert.deepEqual(pan.shift(0), range);
+});
+
+test('Calendar panning preserves whole months and years and steps by weeks', () => {
+  const dates = ['2017-01-01','2024-01-01'].map(Date.parse);
+  const jan = ['2020-01-01','2020-01-31'].map(Date.parse);
+  const monthly = comparison.panWindow(jan, 'monthly', dates);
+  assert.deepEqual(monthly.shift(1), ['2020-02-01','2020-02-29'].map(Date.parse));
+  assert.deepEqual(monthly.shift(-1), ['2019-12-01','2019-12-31'].map(Date.parse));
+  const yearly = comparison.panWindow(jan, 'annual', dates);
+  assert.deepEqual(yearly.shift(1), ['2021-01-01','2021-12-31'].map(Date.parse));
+  const weekly = comparison.panWindow(jan, 'weekly', dates);
+  assert.deepEqual(weekly.shift(weekly.step), ['2020-01-08','2020-02-07'].map(Date.parse));
+});

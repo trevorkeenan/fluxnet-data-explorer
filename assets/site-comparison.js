@@ -103,7 +103,32 @@
     const points = pointsFor(result.records, years, mode);
     if (!points.size) throw Error("no numeric values in qualifying years");
     return { id: row.site_id, unit: result.variableMeta.unit, points, source: meta.sourceColumn || variable,
-      synthetic: /synthetic/i.test(manifest.productLabel) };
+      productId: p.id, builtAt: manifest.lastPreviewBuild, synthetic: /synthetic/i.test(manifest.productLabel) };
+  }
+
+  // Use the same date order and numeric points as the chart inspector. Missing
+  // values have no point and no row. Keep full precision, including zeroes.
+  function csv({ lines, variable, mode, periodStart, periodEnd }, dates, escape) {
+    const rows = ["date,site_id,variable,resolution,value,unit,source_column,contributing_years,period_start,period_end,product_id,preview_built_at,preview_type"];
+    // Guard spreadsheet formula prefixes in metadata only. Negative values stay numeric.
+    const text = value => escape(/^\s*[=+@-]/.test(value) ? "'" + value : value);
+    const columns = lines.map(line => ({
+      points: line.points,
+      site: text(line.id),
+      units: [line.unit, line.source].map(text),
+      provenance: [periodStart, periodEnd, line.productId, line.builtAt,
+        line.synthetic ? "synthetic" : "shuttle"].map(text)
+    }));
+    for (const t of dates) {
+      const date = label(t, mode);
+      for (const line of columns) {
+        const point = line.points.get(t);
+        if (!point) continue;
+        rows.push([date, line.site, variable, mode, point.value, ...line.units,
+          point.count ?? "", ...line.provenance].join(","));
+      }
+    }
+    return rows.join("\r\n") + "\r\n";
   }
 
   function groupResults(results, rows) {
@@ -139,10 +164,40 @@
     return [+from, +to];
   }
 
+  // Shift monthly and annual views in calendar units so crossing February
+  // or a leap year never changes how many periods fit in the window.
+  function panWindow(range, mode, dates) {
+    const index = time => {
+      const d = new Date(time);
+      if (mode === "annual") return d.getUTCFullYear();
+      if (mode === "monthly") return d.getUTCFullYear() * 12 + d.getUTCMonth();
+      return time / day;
+    };
+    const time = i => mode === "annual" ? Date.UTC(i, 0, 1) :
+      mode === "monthly" ? Date.UTC(Math.floor(i / 12), i % 12, 1) : i * day;
+    const [first, last] = range.map(index);
+    const min = index(dates[0]) - first;
+    const max = index(dates[dates.length - 1]) - last;
+    const unit = mode === "weekly" ? 7 : 1;
+    const step = unit * Math.max(1, Math.round((last - first + 1) / (10 * unit)));
+    function shift(delta) {
+      const offset = Math.max(Math.min(min, 0), Math.min(Math.max(max, 0), delta));
+      if (!offset) return range;
+      return dateWindow(time(first + offset), time(last + offset), mode);
+    }
+    return { shift, step, unit, span: Math.max(unit, last - first), earlier: min < 0, later: max > 0 };
+  }
+
   function zoomLines(lines, bounds) {
     if (!bounds) return lines;
-    return lines.map(line => ({ ...line, points: new Map([...line.points].filter(
-      ([time]) => time >= bounds[0] && time <= bounds[1])) }));
+    return lines.map(line => {
+      const points = new Map();
+      for (const [time, point] of line.points) {
+        if (time > bounds[1]) break; // pointsFor sorts each series chronologically.
+        if (time >= bounds[0]) points.set(time, point);
+      }
+      return { ...line, points };
+    });
   }
 
   function geometry(lines, mode, width, bounds) {
@@ -362,7 +417,10 @@
       <div class="sc-controls">
         <label>Variable <select class="sc-variable"></select></label>
         <label>Plot <select class="sc-mode"></select></label>
-        <button type="button" class="sc-export" disabled>Download SVG</button>
+        <div class="sc-downloads">
+          <button type="button" class="sc-csv" disabled>Download CSV</button>
+          <button type="button" class="sc-export" disabled>Download SVG</button>
+        </div>
       </div>
       <div class="sc-controls">
         <select class="sc-add" aria-label="Add selected site to chart"></select>
@@ -378,6 +436,10 @@
           <label>To <input type="date" class="sc-to"></label>
           <button type="button" class="sc-apply">Zoom</button>
           <button type="button" class="sc-reset">Reset zoom</button>
+          <div class="sc-pan" hidden>
+            <button type="button" class="sc-earlier">← Earlier</button>
+            <button type="button" class="sc-later">Later →</button>
+          </div>
         </div>
         <div class="sc-hint"></div>
         <div class="sc-error" role="status"></div>
@@ -398,8 +460,12 @@
     for (const [key, text] of Object.entries(modes)) mode.add(new Option(text, key));
     let manual = null, active = [], revision = 0, signature = "", model, g;
     let pending = Promise.resolve();
-    let full, zoom = null, drag = null;
+    let full, zoom = null, drag = null, pan, repeatTimer;
     const from = get("from"), to = get("to");
+
+    function setPlotAvailable(available) {
+      get("result").hidden = get("export").disabled = get("csv").disabled = !available;
+    }
 
     const clearPicker = mountPicker(panel, explorer, codes => {
       const state = explorer.state;
@@ -470,7 +536,13 @@
       const withValues = lines.filter(line => line.points.size).length;
       get("zoom").hidden = seasonal;
       get("reset").disabled = !zoom;
-      get("hint").textContent = "Drag across the plot or enter dates to zoom. " + ({
+      pan = bounds ? panWindow(zoom, mode, dates) : null;
+      get("pan").hidden = !pan;
+      get("earlier").disabled = !pan?.earlier;
+      get("later").disabled = !pan?.later;
+      get("hint").textContent = (pan ?
+        "Hold an arrow to scroll, or press and hold the plot before dragging to pan. Drag immediately to zoom. " :
+        "Drag across the plot or enter dates to zoom. ") + ({
         daily: "Both dates are included.",
         weekly: "Dates refer to the start of each week.",
         monthly: "Includes whole months. Choose Daily for individual days.",
@@ -482,7 +554,7 @@
         to.value = iso(zoom ? zoom[1] : defaults[1]);
       }
       get("error").textContent = "";
-      get("result").hidden = get("export").disabled = !count;
+      setPlotAvailable(count > 0);
       if (!count) {
         model = null;
         chart.replaceChildren();
@@ -490,15 +562,18 @@
         return;
       }
       const first = bounds ? bounds[0] : dates[0], last = bounds ? bounds[1] : dates[dates.length - 1];
-      const span = seasonal ? start + "–" + end : label(first, mode) + " – " + label(last, mode);
-      model = { lines, mode, title, bounds, note: modes[mode] + " · " + span + (filter ? " · filtered years" : "") };
+      const periodStart = seasonal ? start : label(first, mode);
+      const periodEnd = seasonal ? end : label(last, mode);
+      const span = periodStart + " – " + periodEnd;
+      model = { lines, variable: full.variable, mode, title, bounds, periodStart, periodEnd,
+        note: modes[mode] + " · " + span + (filter ? " · filtered years" : "") };
       get("status").textContent = withValues + " of " + lines.length + " sites with values · " + count + " plotted values";
       draw(true);
     }
 
     function draw(center = false) {
       if (!model || !panel.open) return;
-      drag = null;
+      if (!drag?.pan) stopDrag();
       g = geometry(model.lines, model.mode, Math.max(380, chart.clientWidth), model.bounds);
       chart.innerHTML = svg(model, g, escape);
       const cursor = document.createElementNS("http://www.w3.org/2000/svg", "line");
@@ -526,8 +601,10 @@
       active = manual ? eligible.filter(r => manual.has(r.site_id)) : eligible.length <= colors.length ? eligible : [];
       get("count").textContent = ids.length + " matching Shuttle sites · " + active.length + " on chart";
       if (!panel.open) {
+        stopMotion();
         revision++;
         signature = "";
+        setPlotAvailable(false);
         model = null;
         return;
       }
@@ -561,8 +638,9 @@
         escape(r.site_id) + ' ×</button>').join("");
       model = null;
       full = null;
-      drag = null;
-      get("zoom").hidden = get("result").hidden = get("retry").hidden = get("export").disabled = true;
+      stopMotion();
+      setPlotAvailable(false);
+      get("zoom").hidden = get("retry").hidden = true;
       get("warnings").textContent = "";
       chart.replaceChildren();
       if (active.length < 2) {
@@ -587,12 +665,13 @@
         }
         const dates = geometry(lines, plotMode, 500).dates;
         const columns = new Set(lines.map(l => l.source));
-        full = { lines, mode: plotMode, title: key + " (" + lines[0].unit + ")", filter, start, end, dates };
+        full = { lines, variable: key, mode: plotMode, title: key + " (" + lines[0].unit + ")", filter, start, end, dates };
         get("note").textContent = (plotMode === "seasonal" ?
           "Each month is the mean of available monthly preview values. n counts contributing years at each site. " :
           "Move over the chart or use the slider to compare exact dates. Gaps are left open. ") +
           (columns.size === 1 ? "Source column · " + lines[0].source :
             "Source columns · " + lines.map(l => l.id + " " + l.source).join(" · "));
+        get("note").textContent += ". CSV includes one row per plotted preview value. Values may be gap-filled.";
         applyZoom(zoom);
       });
     }
@@ -636,6 +715,41 @@
     get("auto").onclick = () => { manual = null; refresh(); };
     get("retry").onclick = () => { signature = ""; refresh(); };
     slider.oninput = () => inspect(+slider.value);
+    function stopRepeat() {
+      clearTimeout(repeatTimer);
+    }
+    function stopDrag() {
+      clearTimeout(drag?.timer);
+      drag?.band.remove();
+      drag = null;
+      chart.classList.remove("sc-panning");
+    }
+    function stopMotion() {
+      stopRepeat();
+      stopDrag();
+    }
+    window.addEventListener("blur", stopMotion);
+    for (const [name, direction] of [["earlier", -1], ["later", 1]]) {
+      const button = get(name);
+      let repeated = false;
+      function move() {
+        if (!pan || button.disabled) return;
+        applyZoom(pan.shift(direction * pan.step));
+      }
+      button.onpointerdown = event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        stopMotion();
+        button.setPointerCapture(event.pointerId);
+        repeated = false;
+        repeatTimer = setTimeout(function repeat() {
+          repeated = true;
+          move();
+          if (!button.disabled) repeatTimer = setTimeout(repeat, 110);
+        }, 350);
+      };
+      button.onpointerup = button.onpointercancel = button.onlostpointercapture = stopRepeat;
+      button.onclick = event => { if (!repeated || !event.detail) move(); };
+    }
     get("apply").onclick = () => {
       const a = from.valueAsNumber, b = to.valueAsNumber;
       if (!Number.isFinite(a) || !Number.isFinite(b) || a > b ||
@@ -645,7 +759,7 @@
       }
       applyZoom([a, b]);
     };
-    get("reset").onclick = () => applyZoom(null);
+    get("reset").onclick = () => { stopMotion(); applyZoom(null); };
     for (const field of [from, to]) {
       field.oninput = () => { get("reset").disabled = false; };
       field.onkeydown = event => { if (event.key === "Enter") get("apply").click(); };
@@ -669,18 +783,36 @@
       const rect = svg.getBoundingClientRect();
       const y = (event.clientY - rect.top) * svg.viewBox.baseVal.height / rect.height;
       if (y < g.top || y > g.bottom) return;
+      stopMotion();
       chart.setPointerCapture(event.pointerId);
       const band = document.createElementNS(svg.namespaceURI, "rect");
       for (const [key, value] of Object.entries({y:g.top, height:g.bottom-g.top, fill:"#087968", opacity:0.2})) {
         band.setAttribute(key, value);
       }
       svg.append(band);
-      drag = { id: event.pointerId, x, band };
+      drag = { id: event.pointerId, x, band, startX: event.clientX };
+      if (pan && (pan.earlier || pan.later)) {
+        drag.timer = setTimeout(() => {
+          drag.pan = pan;
+          drag.width = rect.width * (g.right - g.left) / g.width;
+          band.remove();
+          chart.classList.add("sc-panning");
+        }, 320);
+      }
     };
     chart.onpointermove = event => {
-      if (!model || !event.isPrimary) return;
+      if (!event.isPrimary) return;
+      if (drag?.pan) {
+        const units = (drag.startX - event.clientX) * drag.pan.span / drag.pan.unit;
+        const delta = Math.round(units / drag.width) * drag.pan.unit;
+        const next = drag.pan.shift(delta);
+        if (next[0] !== zoom[0] || next[1] !== zoom[1]) applyZoom(next);
+        return;
+      }
+      if (!model) return;
       const x = position(event);
       if (drag) {
+        if (Math.abs(x - drag.x) >= 6) clearTimeout(drag.timer);
         drag.band.setAttribute("x", Math.min(x, drag.x));
         drag.band.setAttribute("width", Math.abs(x - drag.x));
       }
@@ -688,16 +820,20 @@
     };
     chart.onpointerup = event => {
       if (!drag || drag.id !== event.pointerId) return;
+      if (drag.pan || !model) return stopDrag();
       const x = position(event), start = drag.x;
-      drag.band.remove();
-      drag = null;
+      stopDrag();
       if (Math.abs(start - x) >= 6) {
         applyZoom([g.timeAt(Math.min(start, x)), g.timeAt(Math.max(start, x))]);
       }
     };
-    chart.onpointercancel = chart.onlostpointercapture = () => {
-      drag?.band.remove();
-      drag = null;
+    chart.onpointercancel = chart.onlostpointercapture = stopDrag;
+    get("csv").onclick = () => {
+      if (!model) return;
+      const { variable, mode, periodStart, periodEnd } = model;
+      const prefix = model.lines.some(line => line.synthetic) ? "synthetic" : "fluxnet";
+      const filename = prefix + "-comparison-" + variable + "-" + mode + "-" + periodStart + "_" + periodEnd + ".csv";
+      explorer.downloadTextFile(filename, csv(model, g.dates, options.csvEscape), "text/csv;charset=utf-8");
     };
     get("export").onclick = () => {
       if (model) explorer.downloadTextFile("fluxnet-comparison.svg",
@@ -711,5 +847,5 @@
     return { refresh, snapshot, restore, settled: () => pending };
   }
 
-  return { dateWindow, zoomLines, lookupSites, candidates, eligibleYears, pointsFor, consecutive, fetchLine, groupResults, geometry, svg, closest, mount };
+  return { dateWindow, panWindow, zoomLines, lookupSites, candidates, eligibleYears, pointsFor, consecutive, fetchLine, groupResults, geometry, svg, csv, closest, mount };
 });

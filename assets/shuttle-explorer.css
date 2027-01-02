@@ -1836,7 +1836,8 @@
   cursor: pointer;
 }
 .sc-panel .sc-add { width: min(100%, 220px); }
-.sc-panel .sc-export { background: #145e59; color: white; border-color: #145e59; margin-left: auto; }
+.sc-downloads { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.sc-panel .sc-csv { background: #145e59; color: white; border-color: #145e59; }
 .sc-panel :disabled { opacity: .55; cursor: default; }
 .sc-panel button:enabled:hover { border-color: #106b60; }
 .sc-status { color: #125e4f; font-weight: 600; }
@@ -1848,7 +1849,7 @@
 .sc-values span { padding-left: 6px; border-left: 4px solid; }
 .sc-note { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
-  .sc-panel .sc-export { margin-left: 0; }
+  .sc-downloads { margin-left: 0; }
 }
 
 .sc-panel .sc-picker { position: relative; padding: 10px; background: #eef5f5; border-radius: 6px; }
@@ -1884,6 +1885,9 @@
 .sc-feedback, .sc-error { color: #91440d; overflow-wrap: anywhere; }
 .sc-hint { color: #435c71; }
 .sc-zoom { margin: 8px 0; }
+.sc-pan { display: flex; gap: 8px; }
+.sc-pan button { touch-action: manipulation; user-select: none; }
+.sc-chart.sc-panning { cursor: grabbing; }
 .sc-zoom label { display: flex; align-items: center; gap: 5px; max-width: 100%; }
 .sc-chart { touch-action: pan-y pinch-zoom; user-select: none; }
 @media (max-width: 640px) {

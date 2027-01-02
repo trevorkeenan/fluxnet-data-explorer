@@ -104,8 +104,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   check(explorer.state.filteredRows.length === 0, 'Threshold did not update results');
   find('.vc-filter').click();
   check(explorer.state.filteredRows.length === 1, 'Inspection mode did not restore products');
-  let exported;
-  explorer.downloadTextFile = (name, text) => { exported = text; };
+  let exported, filename, mime;
+  explorer.downloadTextFile = (name, text, type) => { exported = text; filename = name; mime = type; };
   find('.vc-csv').click();
   check(exported.includes('2020,329,366,89.8907,known,,false,90'), 'Incorrect coverage CSV');
   // Keep the fixture's named saves isolated from any real browser library.
@@ -186,12 +186,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   let delayed = true;
   explorer.previewClient = {
     loadSiteManifest: async siteId => ({siteId, product:{id:'doi',name:'release',firstYear:2019,lastYear:2020},
-      resolutions:{monthly:{variables:{[key]:{unit:'g C m-2 d-1'}}}}}),
+      resolutions:{monthly:{variables:{[key]:{unit:'g C m-2 d-1',sourceColumn:'GPP, "NT"'}}}}}),
     loadSeries: async id => { if (delayed) await first; return data(id); }
   };
   b.selectFiltered.click();
   chart('panel').open = true;
   plot.refresh();
+  check(chart('csv').disabled, 'CSV enabled before previews loaded');
   const earlier = plot.settled();
   await Promise.resolve();
   delayed = false;
@@ -205,13 +206,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   check(chart('values').textContent.includes('2 (n=2)') && chart('values').textContent.includes('4 (n=2)'), 'Wrong monthly means');
   chart('export').click();
   check(exported.includes('<svg') && exported.includes('US-One') && exported.includes('US-Two'), 'Missing comparison export');
+  chart('csv').click();
+  check(filename.includes(key + '-seasonal-') && mime === 'text/csv;charset=utf-8' &&
+    exported.includes('Jan,US-One,' + key + ',seasonal,2,g C m-2 d-1,"GPP, ""NT""",2,') &&
+    exported.includes('Jan,US-Two,' + key + ',seasonal,4,'), 'Seasonal CSV lost counts or metadata');
   chart('chips').querySelector('button').click();
+  check(chart('csv').disabled, 'CSV retained a removed site');
   check(chart('result').hidden && explorer.getSelectedCount() === 2, 'Removing a line changed bulk selection');
   chart('auto').click();
   await plot.settled();
   check(!chart('result').hidden, 'Could not restore chart sites');
   explorer.clearAllSelection();
-  check(chart('result').hidden && chart('export').disabled, 'Stale comparison after clearing selection');
+  check(chart('result').hidden && chart('export').disabled && chart('csv').disabled, 'Stale comparison after clearing selection');
 
   change(chart('mode'), 'monthly');
   const picker = chart('search');
@@ -236,12 +242,26 @@ document.addEventListener('DOMContentLoaded', async () => {
     plot.snapshot().zoomStart === '2020-01-15', 'January window missing');
   chart('export').click();
   check(exported.includes('2020-01') && !exported.includes('2019-01'), 'SVG ignored zoom');
+  chart('csv').click();
+  check(filename === 'fluxnet-comparison-' + key + '-monthly-2020-01_2020-01.csv' &&
+    exported.trim().split('\r\n').length === 3 && exported.includes('2020-01,US-Two,' + key + ',monthly,8,') &&
+    !exported.includes('2019-01'), 'CSV ignored zoom');
+  check(!chart('pan').hidden && chart('later').disabled, 'Pan controls did not reflect latest month');
+  chart('earlier').click();
+  check(plot.snapshot().zoomStart === '2019-12-01' && chart('csv').disabled, 'Panning into a gap kept stale CSV');
+  chart('later').click();
+  chart('csv').click();
+  check(plot.snapshot().zoomEnd === '2020-01-31' && exported.includes('2020-01,US-One'), 'Panning back failed');
   chart('from').value = chart('to').value = '2019-05-01';
   chart('apply').click();
-  check(chart('result').hidden && chart('export').disabled && !chart('reset').disabled, 'Empty zoom retained data');
+  check(chart('result').hidden && chart('export').disabled && chart('csv').disabled && !chart('reset').disabled, 'Empty zoom retained data');
   chart('reset').click();
-  check(!plot.snapshot().zoomEnd && chart('slider').max === '1' && !chart('result').hidden &&
+  check(chart('pan').hidden && !plot.snapshot().zoomEnd && chart('slider').max === '1' && !chart('result').hidden &&
     explorer.state.yearRangeStart === period[0] && explorer.state.yearRangeEnd === period[1], 'Zoom changed catalog years');
+
+  chart('csv').click();
+  check(exported.trim().split('\r\n').length === 5 && exported.includes('2019-01,US-One,' + key + ',monthly,0,'),
+    'CSV did not reset or dropped zeros');
 
   if (result.dataset.result !== 'failed') {
     result.dataset.result = 'passed';

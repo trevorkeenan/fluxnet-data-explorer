@@ -7839,7 +7839,7 @@
     if (comparison) {
       this.comparison = Comparison.mount(comparison, this, {
         variables: DataPreview.VARIABLE_ORDER, intervals: productAvailableYearIntervals, escape: escapeHtml,
-        project: projectProducts
+        project: projectProducts, csvEscape: csvEscape
       });
     }
     var views = bySelector(root, ".fv-panel");
