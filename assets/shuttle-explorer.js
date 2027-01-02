@@ -7838,7 +7838,8 @@
     var comparison = bySelector(root, ".sc-panel");
     if (comparison) {
       this.comparison = Comparison.mount(comparison, this, {
-        variables: DataPreview.VARIABLE_ORDER, intervals: productAvailableYearIntervals, escape: escapeHtml
+        variables: DataPreview.VARIABLE_ORDER, intervals: productAvailableYearIntervals, escape: escapeHtml,
+        project: projectProducts
       });
     }
     var views = bySelector(root, ".fv-panel");

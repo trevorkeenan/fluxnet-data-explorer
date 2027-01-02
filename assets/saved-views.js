@@ -15,7 +15,7 @@
   const defaults = {
     q: "", from: "", to: "", min: "1", mode: "overlap", sort: "data_hub", dir: "asc",
     overlay: "1", threshold: "0", match: "all", filter: "1", heatmap: "0",
-    compare: "0", measure: "", resolution: "monthly", manual: "0"
+    compare: "0", measure: "", resolution: "monthly", manual: "0", zoomStart: "", zoomEnd: ""
   };
   const lists = [...Object.keys(multi), "variable", "pick", "line"];
   const limit = 1000000;
@@ -152,7 +152,7 @@
 
   function validate(view, config) {
     // Earlier version-one files predate comparison plots.
-    view = { compare: "0", measure: "", resolution: "monthly", manual: "0", line: [], ...view };
+    view = { compare: "0", measure: "", resolution: "monthly", manual: "0", zoomStart: "", zoomEnd: "", line: [], ...view };
     requireValid(view && view.fx === "1" && typeof view.q === "string" && view.q.length <= 4096);
     requireValid(Object.keys(view).every(k => k === "fx" || lists.includes(k) || Object.hasOwn(defaults, k)));
     requireValid(["overlap", "within", "every"].includes(view.mode) &&
@@ -163,6 +163,11 @@
       (view.measure === "" || config.options.variable.has(view.measure)) &&
       [view.overlay, view.filter, view.heatmap, view.compare, view.manual].every(v => v === "0" || v === "1"));
     requireValid(typeof view.min === "string" && /^[1-9]\d{0,3}$/.test(view.min));
+    if (view.zoomStart !== "" || view.zoomEnd !== "") {
+      requireValid(view.resolution !== "seasonal" && [view.zoomStart, view.zoomEnd].every(date =>
+        typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
+        new Date(date).toISOString().slice(0, 10) === date) && view.zoomStart <= view.zoomEnd);
+    }
     if (+view.min > config.maximum) throw Error("The minimum record length exceeds the current catalog.");
     if (view.from !== "" || view.to !== "") {
       requireValid([view.from, view.to].every(v => typeof v === "string" && /^\d{4}$/.test(v)) && +view.from <= +view.to);

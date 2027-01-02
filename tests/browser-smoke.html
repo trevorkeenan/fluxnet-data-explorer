@@ -213,6 +213,36 @@ document.addEventListener('DOMContentLoaded', async () => {
   explorer.clearAllSelection();
   check(chart('result').hidden && chart('export').disabled, 'Stale comparison after clearing selection');
 
+  change(chart('mode'), 'monthly');
+  const picker = chart('search');
+  picker.value = 'us-on';
+  picker.dispatchEvent(new Event('input'));
+  check(picker.getAttribute('aria-expanded') === 'true', 'Site suggestions missing');
+  for (const key of ['ArrowDown', 'Enter']) picker.dispatchEvent(new KeyboardEvent('keydown', {key}));
+  check(explorer.getSelectedCount() === 1 && chart('chips').textContent.includes('US-One'), 'Keyboard selection failed');
+  picker.value = 'US-One,us-two US-Two,ZZ-Abc';
+  chart('submit').click();
+  await plot.settled();
+  check(explorer.getSelectedCount() === 2 && picker.value === 'ZZ-ABC' &&
+    chart('feedback').textContent.includes('already') && !chart('result').hidden, 'Batch selection failed');
+  const period = [explorer.state.yearRangeStart, explorer.state.yearRangeEnd];
+  chart('from').value = '2020-01-15';
+  chart('to').value = '2020-01-10';
+  chart('apply').click();
+  check(chart('error').textContent && !plot.snapshot().zoomStart, 'Reversed range was accepted');
+  chart('to').value = '2020-01-20';
+  chart('apply').click();
+  check(chart('slider').max === '0' && chart('values').textContent.includes('2020-01') &&
+    plot.snapshot().zoomStart === '2020-01-15', 'January window missing');
+  chart('export').click();
+  check(exported.includes('2020-01') && !exported.includes('2019-01'), 'SVG ignored zoom');
+  chart('from').value = chart('to').value = '2019-05-01';
+  chart('apply').click();
+  check(chart('result').hidden && chart('export').disabled && !chart('reset').disabled, 'Empty zoom retained data');
+  chart('reset').click();
+  check(!plot.snapshot().zoomEnd && chart('slider').max === '1' && !chart('result').hidden &&
+    explorer.state.yearRangeStart === period[0] && explorer.state.yearRangeEnd === period[1], 'Zoom changed catalog years');
+
   if (result.dataset.result !== 'failed') {
     result.dataset.result = 'passed';
     result.textContent = 'Browser regression checks passed';

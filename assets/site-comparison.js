@@ -125,7 +125,27 @@
     return { lines, warnings };
   }
 
-  function geometry(lines, mode, width) {
+  const day = 86400000;
+  const iso = time => new Date(time).toISOString().slice(0, 10);
+
+  // Monthly and annual records are stamped on the first day of their period.
+  function dateWindow(start, end, mode) {
+    const from = new Date(start);
+    if (mode === "monthly") from.setUTCDate(1);
+    if (mode === "annual") from.setUTCMonth(0, 1);
+    const to = new Date(end);
+    if (mode === "monthly") to.setUTCMonth(to.getUTCMonth() + 1, 0);
+    if (mode === "annual") to.setUTCMonth(11, 31);
+    return [+from, +to];
+  }
+
+  function zoomLines(lines, bounds) {
+    if (!bounds) return lines;
+    return lines.map(line => ({ ...line, points: new Map([...line.points].filter(
+      ([time]) => time >= bounds[0] && time <= bounds[1])) }));
+  }
+
+  function geometry(lines, mode, width, bounds) {
     const times = new Set();
     let low = Infinity, high = -Infinity;
     for (const line of lines) {
@@ -137,7 +157,7 @@
     }
     const dates = mode === "seasonal" ? months.map((_, i) => i) : Array.from(times).sort((a, b) => a - b);
     const left = 72, right = width - 18, top = 62, bottom = 314;
-    const start = dates[0], end = dates[dates.length - 1];
+    const [start, end] = bounds || [dates[0], dates[dates.length - 1]];
     const pad = (high - low || Math.abs(high) || 1) * 0.07;
     const rough = (high - low + pad * 2) / 7;
     const scale = 10 ** Math.floor(Math.log10(rough));
@@ -146,7 +166,9 @@
     high += pad;
     const x = t => start === end ? (left + right) / 2 : left + (right - left) * (t - start) / (end - start);
     const y = v => bottom - (bottom - top) * (v - low) / (high - low);
-    return { dates, left, right, top, bottom, low, high, step, x, y, width };
+    const timeAt = pos => start + Math.round((end - start) / day *
+      Math.max(0, Math.min(1, (pos - left) / (right - left)))) * day;
+    return { dates, left, right, top, bottom, low, high, step, x, y, width, timeAt };
   }
 
   function trace(points, mode, x, y, color) {
@@ -227,9 +249,115 @@
     return lo && target - x(dates[lo - 1]) < x(dates[lo]) - target ? lo - 1 : lo;
   }
 
+  function lookupSites(rows, text) {
+    const query = text.trim().toLowerCase();
+    if (!query) return [];
+    const rank = row => {
+      const code = row.site_id.toLowerCase();
+      if (code === query) return 0;
+      if (code.startsWith(query)) return 1;
+      if (code.includes(query)) return 2;
+      return (row.site_name || "").toLowerCase().includes(query) ? 3 : 4;
+    };
+    return rows.filter(row => shuttle(row) && rank(row) < 4)
+      .sort((a, b) => rank(a) - rank(b) || a.site_id.localeCompare(b.site_id)).slice(0, 8);
+  }
+
+  function mountPicker(panel, explorer, addSites) {
+    const input = panel.querySelector(".sc-search");
+    const results = panel.querySelector(".sc-suggestions");
+    const feedback = panel.querySelector(".sc-feedback");
+    const optionId = "sc-options-" + Array.from(document.querySelectorAll(".sc-panel")).indexOf(panel);
+    results.id = optionId;
+    input.id = optionId + "-input";
+    panel.querySelector(".sc-picker label").htmlFor = input.id;
+    input.setAttribute("aria-controls", optionId);
+    let matches = [], cursor = -1;
+    function close() {
+      cursor = -1;
+      results.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    }
+    function highlight(i) {
+      cursor = i;
+      Array.from(results.children).forEach((item, n) => item.setAttribute("aria-selected", String(n === i)));
+      input.setAttribute("aria-activedescendant", results.children[i].id);
+      results.children[i].scrollIntoView({ block: "nearest" });
+    }
+    function suggest() {
+      close();
+      feedback.textContent = "";
+      matches = lookupSites(explorer.state.filteredRows, input.value);
+      if (!matches.length) return;
+      results.replaceChildren(...matches.map((row, i) => {
+        const item = document.createElement("div");
+        item.id = optionId + "-" + i;
+        item.setAttribute("role", "option");
+        item.dataset.index = i;
+        item.textContent = row.site_id + " · " + (row.site_name || row.data_hub);
+        return item;
+      }));
+      results.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    }
+    function submit(row) {
+      close();
+      const codes = row ? [row.site_id] : input.value.trim().split(/[\s,;]+/).filter(Boolean);
+      if (!codes.length) { input.focus(); return; }
+      const remaining = addSites(codes);
+      input.value = remaining.codes.join(", ");
+      input.focus({ preventScroll: true });
+      close();
+      feedback.textContent = remaining.message;
+    }
+    input.oninput = suggest;
+    input.onfocus = () => { if (input.value) suggest(); };
+    input.onblur = close;
+    input.onkeydown = event => {
+      if (event.isComposing) return;
+      if (event.key === "Escape") close();
+      if (event.key === "Enter") {
+        event.preventDefault();
+        submit(matches[cursor]);
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (results.hidden) suggest();
+        if (!matches.length) return;
+        const next = event.key === "ArrowDown" ? cursor + 1 : cursor < 0 ? matches.length - 1 : cursor - 1;
+        highlight((next + matches.length) % matches.length);
+      }
+    };
+    input.onpaste = event => {
+      const text = event.clipboardData?.getData("text");
+      if (!text || !/[\r\n]/.test(text)) return;
+      event.preventDefault();
+      input.setRangeText(text.trim().replace(/[\r\n]+/g, ", "), input.selectionStart, input.selectionEnd, "end");
+      suggest();
+    };
+    results.onmousedown = event => event.preventDefault();
+    results.onclick = event => {
+      if (event.target.dataset.index != null) submit(matches[+event.target.dataset.index]);
+    };
+    panel.querySelector(".sc-submit").onclick = () => submit();
+    return () => { close(); input.value = ""; feedback.textContent = ""; };
+  }
+
   const markup = `
     <summary class="shuttle-explorer__bulk-summary">Compare sites <span class="sc-count shuttle-explorer__bulk-summary-count"></span></summary>
     <div class="shuttle-explorer__bulk-body">
+      <div class="sc-controls sc-picker">
+        <label>Find sites</label>
+        <div class="sc-entry">
+          <input class="sc-search" type="text" role="combobox" aria-label="Find sites by code or name"
+            aria-autocomplete="list" aria-expanded="false" autocomplete="off" autocapitalize="off" spellcheck="false"
+            placeholder="Site name or codes, e.g. US-Ha1, US-MMS">
+          <div class="sc-suggestions" role="listbox" aria-label="Matching Shuttle sites" hidden></div>
+        </div>
+        <button type="button" class="sc-submit">Add sites</button>
+      </div>
+      <div class="sc-feedback" role="status"></div>
       <p class="sc-scope"></p>
       <div class="sc-controls">
         <label>Variable <select class="sc-variable"></select></label>
@@ -244,6 +372,16 @@
       <div class="sc-status" role="status"></div>
       <div class="sc-warnings"></div>
       <button type="button" class="sc-retry" hidden>Retry previews</button>
+      <div class="sc-zoom" hidden>
+        <div class="sc-controls">
+          <label>From <input type="date" class="sc-from"></label>
+          <label>To <input type="date" class="sc-to"></label>
+          <button type="button" class="sc-apply">Zoom</button>
+          <button type="button" class="sc-reset">Reset zoom</button>
+        </div>
+        <div class="sc-hint"></div>
+        <div class="sc-error" role="status"></div>
+      </div>
       <div class="sc-result" hidden>
         <div class="sc-chart"></div>
         <label class="sc-scrub">Inspect <input type="range" class="sc-slider" min="0" step="1" aria-label="Inspect comparison date"></label>
@@ -260,6 +398,48 @@
     for (const [key, text] of Object.entries(modes)) mode.add(new Option(text, key));
     let manual = null, active = [], revision = 0, signature = "", model, g;
     let pending = Promise.resolve();
+    let full, zoom = null, drag = null;
+    const from = get("from"), to = get("to");
+
+    const clearPicker = mountPicker(panel, explorer, codes => {
+      const state = explorer.state;
+      const matching = new Map(state.filteredRows.filter(shuttle).map(r => [r.site_id.toUpperCase(), r]));
+      const catalog = new Map(state.rows.map(r => [r._selection_key, r]));
+      const chosen = new Set(active.map(row => row.site_id));
+      const updates = [], remaining = [], messages = [];
+      for (const code of new Set(codes.map(text => text.toUpperCase()))) {
+        const row = matching.get(code);
+        const original = row && catalog.get(row._selection_key);
+        if (!original) {
+          const excluded = state.rows.some(r => r.site_id.toUpperCase() === code && shuttle(r));
+          messages.push(code + (excluded ? " is outside the current filters." : " has no matching Shuttle site."));
+          remaining.push(code);
+        } else if (chosen.has(row.site_id)) {
+          messages.push(row.site_id + " is already on the chart.");
+        } else if (chosen.size >= colors.length) {
+          messages.push("Remove a line before adding " + row.site_id + ".");
+          remaining.push(code);
+        } else {
+          chosen.add(row.site_id);
+          const saved = state.selectedKeys[row._selection_key];
+          if (!saved || (saved !== true && !shuttle(saved))) {
+            // Add only Shuttle, retaining any previously checked BASE products.
+            const keep = saved?.surfacedProducts || [];
+            const products = (original.surfacedProducts || []).filter(product =>
+              product === shuttle(original) || keep.some(p => p.source_origin === product.source_origin &&
+                p.api_data_product === product.api_data_product && p.data_policy === product.data_policy));
+            updates.push(products.length ? options.project(original, products) : original);
+          }
+        }
+      }
+      if (chosen.size > active.length) {
+        if (manual || candidates(explorer.getSelectedRows(), state.filteredRows).length + updates.length > colors.length) {
+          manual = chosen;
+        }
+        explorer.selectRows(updates, true);
+      }
+      return { codes: remaining, message: messages.slice(0, 3).join(" ") };
+    });
 
     function inspect(index) {
       const t = g.dates[index], date = label(t, model.mode);
@@ -275,9 +455,51 @@
       }).join("");
     }
 
-    function draw() {
+    function applyZoom(range) {
+      zoom = range;
+      if (!full) return;
+      const { mode, title, filter, start, end, dates } = full;
+      const seasonal = mode === "seasonal";
+      const bounds = zoom && !seasonal ? dateWindow(...zoom, mode) : null;
+      const lines = zoomLines(full.lines, bounds);
+      // Place the last aggregate on the right edge, just as in an unzoomed plot.
+      if (bounds && (mode === "annual" || mode === "monthly")) {
+        bounds[1] = dateWindow(bounds[1], bounds[1], mode)[0];
+      }
+      const count = lines.reduce((total, line) => total + line.points.size, 0);
+      const withValues = lines.filter(line => line.points.size).length;
+      get("zoom").hidden = seasonal;
+      get("reset").disabled = !zoom;
+      get("hint").textContent = "Drag across the plot or enter dates to zoom. " + ({
+        daily: "Both dates are included.",
+        weekly: "Dates refer to the start of each week.",
+        monthly: "Includes whole months. Choose Daily for individual days.",
+        annual: "Includes whole years. Choose Daily for individual days."
+      }[mode] || "");
+      if (!seasonal) {
+        const defaults = dateWindow(dates[0], dates[dates.length - 1], mode);
+        from.value = iso(zoom ? zoom[0] : defaults[0]);
+        to.value = iso(zoom ? zoom[1] : defaults[1]);
+      }
+      get("error").textContent = "";
+      get("result").hidden = get("export").disabled = !count;
+      if (!count) {
+        model = null;
+        chart.replaceChildren();
+        get("status").textContent = "No values in this window. Adjust dates or reset zoom.";
+        return;
+      }
+      const first = bounds ? bounds[0] : dates[0], last = bounds ? bounds[1] : dates[dates.length - 1];
+      const span = seasonal ? start + "–" + end : label(first, mode) + " – " + label(last, mode);
+      model = { lines, mode, title, bounds, note: modes[mode] + " · " + span + (filter ? " · filtered years" : "") };
+      get("status").textContent = withValues + " of " + lines.length + " sites with values · " + count + " plotted values";
+      draw(true);
+    }
+
+    function draw(center = false) {
       if (!model || !panel.open) return;
-      g = geometry(model.lines, model.mode, Math.max(380, chart.clientWidth));
+      drag = null;
+      g = geometry(model.lines, model.mode, Math.max(380, chart.clientWidth), model.bounds);
       chart.innerHTML = svg(model, g, escape);
       const cursor = document.createElementNS("http://www.w3.org/2000/svg", "line");
       cursor.setAttribute("stroke", "#33495e");
@@ -286,6 +508,7 @@
       cursor.setAttribute("y2", g.bottom);
       chart.querySelector("svg").append(cursor);
       slider.max = g.dates.length - 1;
+      if (center) slider.value = Math.floor(g.dates.length / 2);
       inspect(+slider.value);
     }
 
@@ -295,7 +518,7 @@
       const selected = explorer.getSelectedRows();
       const eligible = candidates(selected, s.filteredRows);
       const ids = eligible.map(r => r.site_id);
-      if (!selected.length) manual = null;
+      if (!selected.length) { manual = null; zoom = null; }
       if (manual) {
         const selectedIds = new Set(selected.map(r => r.site_id));
         for (const id of manual) if (!selectedIds.has(id)) manual.delete(id);
@@ -321,14 +544,15 @@
       variable.replaceChildren(...vars.map(v => new Option(v, v)));
       variable.value = key;
       const outside = selected.length - eligible.length;
-      get("scope").textContent = "Choose up to six selected Shuttle sites from the current results. " +
+      get("scope").textContent = "Type or paste up to six site codes. Adding a site also selects its Shuttle product in the table. " +
         (outside ? outside + " selected outside these results or without a matching Shuttle product. " : "") +
         (filter ? "Only years meeting the daily filter and the plotted variable’s threshold are shown." :
           "The year sliders set the comparison period.");
       const chosen = new Set(active.map(r => r.site_id));
       add.replaceChildren(new Option("Add a selected site…", ""), ...eligible.filter(r => !chosen.has(r.site_id))
         .map(r => new Option(r.site_id + " · " + (r.site_name || r.data_hub), r.site_id)));
-      add.disabled = active.length >= colors.length || add.options.length < 2;
+      add.hidden = add.disabled = active.length >= colors.length || add.options.length < 2;
+      get("auto").hidden = !manual;
       get("auto").disabled = !manual;
       get("auto").textContent = eligible.length > colors.length ? "Clear lines" : "Use selection";
       get("chips").innerHTML = active.map((r, i) =>
@@ -336,13 +560,15 @@
         '" aria-label="Remove ' + escape(r.site_id) + ' from chart" title="' + escape(r.site_name) + '">' +
         escape(r.site_id) + ' ×</button>').join("");
       model = null;
-      get("result").hidden = get("retry").hidden = get("export").disabled = true;
+      full = null;
+      drag = null;
+      get("zoom").hidden = get("result").hidden = get("retry").hidden = get("export").disabled = true;
       get("warnings").textContent = "";
       chart.replaceChildren();
       if (active.length < 2) {
         get("status").textContent = eligible.length < 2 ?
-          "Select at least two matching Shuttle sites in the table below." :
-          "Add at least two sites above. Changing chart lines leaves the download selection intact.";
+          "Add at least two matching Shuttle sites above or select them in the table." :
+          "Choose two to six sites above. Removing lines keeps the download selection intact.";
         return;
       }
       const rows = active.slice(), plotMode = mode.value;
@@ -359,34 +585,29 @@
           get("status").textContent = "Fewer than two compatible series. Try another variable, period or site.";
           return;
         }
-        const count = lines.reduce((total, line) => total + line.points.size, 0);
-        const extent = geometry(lines, plotMode, 500).dates;
+        const dates = geometry(lines, plotMode, 500).dates;
         const columns = new Set(lines.map(l => l.source));
-        const span = plotMode === "seasonal" ? start + "–" + end :
-          label(extent[0], plotMode) + " – " + label(extent[extent.length - 1], plotMode);
-        model = { lines, mode: plotMode, title: key + " (" + lines[0].unit + ")",
-          note: modes[plotMode] + " · " + span + (filter ? " · filtered years" : "") };
-        get("status").textContent = lines.length + " sites · " + count + " plotted values";
+        full = { lines, mode: plotMode, title: key + " (" + lines[0].unit + ")", filter, start, end, dates };
         get("note").textContent = (plotMode === "seasonal" ?
           "Each month is the mean of available monthly preview values. n counts contributing years at each site. " :
           "Move over the chart or use the slider to compare exact dates. Gaps are left open. ") +
           (columns.size === 1 ? "Source column · " + lines[0].source :
             "Source columns · " + lines.map(l => l.id + " " + l.source).join(" · "));
-        get("result").hidden = get("export").disabled = false;
-        slider.max = extent.length - 1;
-        slider.value = Math.floor(extent.length / 2);
-        draw();
+        applyZoom(zoom);
       });
     }
 
     function snapshot() {
       return {
         compare: panel.open ? "1" : "0", measure: variable.value, resolution: mode.value,
+        zoomStart: zoom ? iso(zoom[0]) : "", zoomEnd: zoom ? iso(zoom[1]) : "",
         manual: manual ? "1" : "0", line: manual ? [...manual] : []
       };
     }
 
     function restore(view) {
+      clearPicker();
+      zoom = view.zoomStart ? [Date.parse(view.zoomStart), Date.parse(view.zoomEnd)] : null;
       revision++;
       signature = "";
       manual = view.manual === "1" ? new Set(view.line) : null;
@@ -396,7 +617,11 @@
     }
 
     panel.addEventListener("toggle", refresh);
-    mode.onchange = variable.onchange = refresh;
+    mode.onchange = () => {
+      if (mode.value === "seasonal") zoom = null;
+      refresh();
+    };
+    variable.onchange = refresh;
     add.onchange = () => {
       if (!add.value) return;
       manual = new Set([...active.map(r => r.site_id), add.value]);
@@ -411,15 +636,72 @@
     get("auto").onclick = () => { manual = null; refresh(); };
     get("retry").onclick = () => { signature = ""; refresh(); };
     slider.oninput = () => inspect(+slider.value);
-    chart.onpointermove = chart.onpointerdown = event => {
-      if (!model) return;
-      const box = chart.getBoundingClientRect();
-      const index = closest(g.dates, g.x, (event.clientX - box.left) * g.width / box.width);
+    get("apply").onclick = () => {
+      const a = from.valueAsNumber, b = to.valueAsNumber;
+      if (!Number.isFinite(a) || !Number.isFinite(b) || a > b ||
+          from.value.length !== 10 || to.value.length !== 10) {
+        get("error").textContent = "Enter two valid dates with the start on or before the end.";
+        return;
+      }
+      applyZoom([a, b]);
+    };
+    get("reset").onclick = () => applyZoom(null);
+    for (const field of [from, to]) {
+      field.oninput = () => { get("reset").disabled = false; };
+      field.onkeydown = event => { if (event.key === "Enter") get("apply").click(); };
+    }
+
+    function position(event) {
+      const box = chart.querySelector("svg").getBoundingClientRect();
+      return Math.max(g.left, Math.min(g.right, (event.clientX - box.left) * g.width / box.width));
+    }
+
+    function hover(x) {
+      const index = closest(g.dates, g.x, x);
       if (index !== +slider.value) inspect(index);
+    }
+    chart.onpointerdown = event => {
+      if (!model || event.button !== 0 || !event.isPrimary) return;
+      const x = position(event);
+      hover(x);
+      if (model.mode === "seasonal") return;
+      const svg = chart.querySelector("svg");
+      const rect = svg.getBoundingClientRect();
+      const y = (event.clientY - rect.top) * svg.viewBox.baseVal.height / rect.height;
+      if (y < g.top || y > g.bottom) return;
+      chart.setPointerCapture(event.pointerId);
+      const band = document.createElementNS(svg.namespaceURI, "rect");
+      for (const [key, value] of Object.entries({y:g.top, height:g.bottom-g.top, fill:"#087968", opacity:0.2})) {
+        band.setAttribute(key, value);
+      }
+      svg.append(band);
+      drag = { id: event.pointerId, x, band };
+    };
+    chart.onpointermove = event => {
+      if (!model || !event.isPrimary) return;
+      const x = position(event);
+      if (drag) {
+        drag.band.setAttribute("x", Math.min(x, drag.x));
+        drag.band.setAttribute("width", Math.abs(x - drag.x));
+      }
+      hover(x);
+    };
+    chart.onpointerup = event => {
+      if (!drag || drag.id !== event.pointerId) return;
+      const x = position(event), start = drag.x;
+      drag.band.remove();
+      drag = null;
+      if (Math.abs(start - x) >= 6) {
+        applyZoom([g.timeAt(Math.min(start, x)), g.timeAt(Math.max(start, x))]);
+      }
+    };
+    chart.onpointercancel = chart.onlostpointercapture = () => {
+      drag?.band.remove();
+      drag = null;
     };
     get("export").onclick = () => {
       if (model) explorer.downloadTextFile("fluxnet-comparison.svg",
-        svg(model, geometry(model.lines, model.mode, 960), escape), "image/svg+xml");
+        svg(model, geometry(model.lines, model.mode, 960, model.bounds), escape), "image/svg+xml");
     };
     if (typeof ResizeObserver === "function") {
       new ResizeObserver(() => {
@@ -429,5 +711,5 @@
     return { refresh, snapshot, restore, settled: () => pending };
   }
 
-  return { candidates, eligibleYears, pointsFor, consecutive, fetchLine, groupResults, geometry, svg, closest, mount };
+  return { dateWindow, zoomLines, lookupSites, candidates, eligibleYears, pointsFor, consecutive, fetchLine, groupResults, geometry, svg, closest, mount };
 });

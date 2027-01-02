@@ -6267,3 +6267,48 @@ test('Synthetic previews support the same 90% comparison as the coverage fixture
     assert.equal(line.points.size, 6);
   }
 });
+
+test('Site lookup ranks codes before names and excludes products without Shuttle', () => {
+  const site = (site_id, site_name = '', source_origin = 'shuttle') => ({ site_id, site_name, source_origin });
+  const rows = [site('US-Xyz', 'Ha1 Forest'), site('CA-Ha1'), site('US-Ha1'), site('US-Ha2', '', 'base')];
+  const ids = text => comparison.lookupSites(rows, text).map(row => row.site_id);
+  assert.deepEqual(ids(' ha1 '), ['CA-Ha1', 'US-Ha1', 'US-Xyz']);
+  assert.deepEqual(ids('us-ha'), ['US-Ha1']);
+  assert.deepEqual(ids('forest'), ['US-Xyz']);
+  assert.deepEqual(ids(''), []);
+  assert.deepEqual(ids('US-Ha2'), []);
+});
+
+test('Zoom includes both dates, rescales values and preserves gaps and the full data for reset', () => {
+  const times = [27,28,29].map(d => Date.UTC(2020,1,d));
+  const lines = [{points:new Map(times.map((t,i)=>[t,{value:[100,0,1][i]}]))},
+    {points:new Map([[times[0],{value:-20}]])}];
+  const bounds = comparison.dateWindow(times[1], times[2], 'daily');
+  const subset = comparison.zoomLines(lines, bounds);
+  assert.equal(subset[1].points.size, 0);
+  const g = comparison.geometry(subset, 'daily', 720, bounds);
+  assert.deepEqual(g.dates, times.slice(1));
+  assert(g.low < 0 && g.high < 2);
+  assert.equal(g.timeAt(g.left - 10), times[1]);
+  assert.equal(g.timeAt(g.right + 10), times[2]);
+  assert.equal(comparison.zoomLines(lines, null)[0].points.size, 3);
+  const one = comparison.zoomLines(lines, [times[1], times[1]]);
+  assert.equal(one[0].points.size, 1);
+  assert.equal(one[0].points.get(times[1]).value, 0);
+  assert.deepEqual(comparison.dateWindow(times[1], times[2], 'monthly'), [Date.UTC(2020,1,1), times[2]]);
+  assert.deepEqual(comparison.dateWindow(times[1], times[2], 'annual'), [Date.UTC(2020,0,1), Date.UTC(2020,11,31)]);
+  assert.deepEqual(comparison.dateWindow(times[1], times[2], 'weekly'), bounds);
+});
+
+test('Zoom dates round-trip only with selections and must be valid ordered calendar dates', () => {
+  const { explorer, config, view } = viewFixture();
+  const { zoomStart, zoomEnd, ...legacy } = view;
+  assert.equal(views.validate(legacy, config).zoomStart, '');
+  explorer.comparison = { snapshot: () => ({ compare:'1', resolution:'daily', zoomStart:'2020-02-29', zoomEnd:'2020-03-01' }) };
+  const chart = views.capture(explorer, true);
+  assert.deepEqual(views.validate(views.decode(views.encode(chart)), config), chart);
+  assert.equal(views.capture(explorer, false).zoomStart, '');
+  for (const invalid of [{zoomStart:'2019-02-29'}, {zoomEnd:''}, {zoomEnd:'2020-01-01'}, {resolution:'seasonal'}]) {
+    assert.throws(() => views.validate({...chart, ...invalid}, config));
+  }
+});
